@@ -30,6 +30,7 @@
 #include "pico/stdlib.h"
 #include "picoruby.h"
 #include "psram.h"
+#include "usb_device.h"
 #include "usb_host.h"
 #include <mruby/array.h>
 #include <mruby/string.h>
@@ -314,6 +315,10 @@ static void harucom_main(void) {
     /* Initialize USB host (PIO-USB on RHPORT 1) */
     usb_host_init();
 
+    /* Initialize USB device (CDC serial console on the native PHY,
+     * RHPORT 0). Both stacks run on Core 0. */
+    usb_device_init();
+
     /* Pump the USB host stack until enumeration (reset, set address,
      * descriptor reads, SET_IDLE, HID report setup) settles before we
      * hand control to mruby. When a keyboard connects mid-bootstrap,
@@ -326,6 +331,7 @@ static void harucom_main(void) {
         absolute_time_t settle_deadline = nil_time;
         while (absolute_time_diff_us(get_absolute_time(), hard_deadline) > 0) {
             usb_host_task();
+            usb_device_task();
             if (usb_host_keyboard_connected() && is_nil_time(settle_deadline)) {
                 settle_deadline = make_timeout_time_ms(200);
             }

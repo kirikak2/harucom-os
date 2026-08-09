@@ -68,6 +68,9 @@ MRuby::CrossBuild.new("harucom-os-pico2") do |conf|
   conf.gem core: 'picoruby-io-console'
   conf.gem core: 'picoruby-editor'
   conf.gem core: 'picoruby-sandbox'
+  # R2P2 binary transfer protocol (RBTP) over the CDC serial console.
+  # Pulls in picoruby-crc and mruby-pack as dependencies.
+  conf.gem core: 'picoruby-picomodem'
 
   # Exact rational time arithmetic for the Johakyu pattern core
   # (rootfs/lib/johakyu/); C-backed Rational keeps pattern queries off
@@ -85,6 +88,7 @@ MRuby::CrossBuild.new("harucom-os-pico2") do |conf|
   conf.gem File.expand_path('../../mrbgems/picoruby-dmx', __FILE__)
   conf.gem File.expand_path('../../mrbgems/picoruby-dvi', __FILE__)
   conf.gem File.expand_path('../../mrbgems/picoruby-usb-host', __FILE__)
+  conf.gem File.expand_path('../../mrbgems/picoruby-usb-device', __FILE__)
   conf.gem File.expand_path('../../mrbgems/picoruby-keyboard-input', __FILE__)
   conf.gem File.expand_path('../../mrbgems/harucom-os-dict', __FILE__)
   conf.gem File.expand_path('../../mrbgems/picoruby-ruby-syntax', __FILE__)

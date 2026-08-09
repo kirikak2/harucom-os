@@ -40,6 +40,7 @@ require "input_method_tcode"
 require "line_editor"
 require "keyboard_input"
 require "ruby_syntax"
+require "serial_input"
 
 # Install keyboard layout selected via ENV["KEYBOARD_LAYOUT"]. Layouts are
 # bundled in the picoruby-keyboard-input mrbgem as pre-compiled bytecode
@@ -74,6 +75,22 @@ Task.new(name: "keyboard") do
     end
   rescue Exception => e
     puts "keyboard task error: #{e.message} (#{e.class})"
+  end
+end
+
+# USB CDC serial console: pumps the device stack and feeds received bytes
+# into the keyboard queue, so the session below can also be driven from a
+# terminal. Ctrl-B starts a PicoModem file transfer.
+$serial = SerialInput.new(keyboard: $keyboard)
+Task.new(name: "serial") do
+  begin
+    loop do
+      USB::Device.task
+      $serial.poll
+      Task.pass
+    end
+  rescue Exception => e
+    puts "serial task error: #{e.message} (#{e.class})"
   end
 end
 

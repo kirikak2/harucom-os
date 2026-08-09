@@ -1,0 +1,41 @@
+#ifndef USB_DEVICE_DEFINED_H_
+#define USB_DEVICE_DEFINED_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Initialize the USB device stack (CDC-ACM on the native USB PHY, RHPORT 0) */
+void usb_device_init(void);
+
+/* Process the USB device stack. Also drains the CDC receive FIFO into the
+ * receive ring buffer. */
+void usb_device_task(void);
+
+/* True once the host has enumerated the device */
+bool usb_device_connected(void);
+
+/* Copy up to maxlen received bytes into buf. Returns the number copied.
+ * Also processes the device stack, so a caller polling for input keeps
+ * the connection alive on its own. */
+int usb_device_read(uint8_t *buf, int maxlen);
+
+/* Send len bytes to the host. Returns the number accepted, which is less
+ * than len when the host is not reading. */
+int usb_device_write(const void *buf, int len);
+
+/* Mirror of the console output stream (see mrb_hal_write). Writes through
+ * this entry point are dropped while mirroring is off, which is how a
+ * binary PicoModem session keeps console text out of its frames. */
+int usb_device_console_write(const void *buf, int len);
+void usb_device_set_console_mirror(bool enabled);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* USB_DEVICE_DEFINED_H_ */

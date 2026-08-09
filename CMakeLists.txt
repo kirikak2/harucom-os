@@ -191,6 +191,8 @@ add_executable(harucom_os
     ${PICORUBY_ROOT}/mrbgems/picoruby-io-console/ports/rp2040/io-console.c
     ${PICORUBY_ROOT}/mrbgems/picoruby-watchdog/ports/rp2040/watchdog.c
     mrbgems/picoruby-usb-host/ports/rp2350/usb_host.c
+    mrbgems/picoruby-usb-device/ports/rp2350/usb_device.c
+    mrbgems/picoruby-usb-device/ports/rp2350/usb_descriptors.c
     mrbgems/harucom-os-dict/ports/rp2350/dict_region.c
     mrbgems/picoruby-flash-file/ports/rp2350/flash_file.c
 )
@@ -250,6 +252,7 @@ target_include_directories(harucom_os PRIVATE
     ${PICORUBY_ROOT}/mrbgems/picoruby-uart/include
     ${PICORUBY_ROOT}/mrbgems/picoruby-pwm/include
     ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-usb-host/include
+    ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-usb-device/include
     ${CMAKE_CURRENT_LIST_DIR}/mrbgems/harucom-os-dict/include
     ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-pwm-audio/include
     ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-flash-file/include
@@ -257,7 +260,8 @@ target_include_directories(harucom_os PRIVATE
     ${PICORUBY_ROOT}/build/${PICORUBY_BUILD_CONFIG}/mrbgems/picoruby-dvi/include
 )
 
-# Enable UART output for debug (USB stdio disabled for USB host mode)
+# Enable UART output for debug. The SDK's USB stdio stays off because the
+# device stack is driven by picoruby-usb-device with its own descriptors.
 pico_enable_stdio_uart(harucom_os 1)
 pico_enable_stdio_usb(harucom_os 0)
 
@@ -276,6 +280,7 @@ target_link_libraries(harucom_os
     hardware_sync
     hardware_watchdog
     tinyusb_host
+    tinyusb_device
     tinyusb_pico_pio_usb
     mruby
     picoruby-dvi

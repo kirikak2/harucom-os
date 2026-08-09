@@ -1,0 +1,228 @@
+# Serial Console
+
+USB CDC-ACM serial console on the Harucom Board's native USB connector.
+The board appears to a host computer as a serial port that carries the
+same IRB session as the DVI console, and that speaks the [R2P2][r2p2]
+PicoModem protocol (RBTP) for file transfer.
+
+[r2p2]: https://github.com/picoruby/R2P2
+
+The native USB PHY (RHPORT 0) runs [TinyUSB][tinyusb]'s device stack while
+USB keyboard input keeps using [Pico-PIO-USB][pio-usb] on RHPORT 1, so the
+host and device roles coexist (see [usb-host-keyboard.md](usb-host-keyboard.md)).
+
+[tinyusb]: https://docs.tinyusb.org/
+[pio-usb]: https://github.com/sekigon-gonnoc/Pico-PIO-USB
+
+## Ruby API
+
+Module: `USB::Device` (provided by the picoruby-usb-device mrbgem)
+
+- [USB::Device.task](#usbdevicetask)
+- [USB::Device.connected?](#usbdeviceconnected---bool)
+- [USB::Device.read_nonblock](#usbdeviceread_nonblockmaxlen---string--nil)
+- [USB::Device.write](#usbdevicewritestring---integer)
+- [USB::Device.console_mirror=](#usbdeviceconsole_mirror-bool)
+
+`USB::Device` is the transport: it processes the device stack, hands over
+received bytes, and sends bytes back. It responds to `read_nonblock` and
+`write`, so it can be passed to `PicoModem.session` in place of an IO.
+
+```ruby
+Task.new(name: "serial") do
+  loop do
+    USB::Device.task
+    if data = USB::Device.read_nonblock(64)
+      USB::Device.write(data) # echo
+    end
+    Task.pass
+  end
+end
+```
+
+### USB::Device.task
+
+Process the device stack (TinyUSB's `tud_task()`) and move received bytes
+into the ring buffer. Called from the `serial` background task in
+[system.rb](../rootfs/system.rb).
+
+### USB::Device.connected? -> bool
+
+True once a host has enumerated the device. Output is discarded while it
+is false.
+
+### USB::Device.read_nonblock(maxlen) -> String | nil
+
+Return up to `maxlen` received bytes, or `nil` when nothing has arrived.
+Also processes the device stack, so a caller that loops on reads without
+returning to the polling task keeps receiving.
+
+### USB::Device.write(string) -> Integer
+
+Send bytes to the host. Returns the number accepted, which is less than
+the string length when the host is not reading.
+
+### USB::Device.console_mirror = bool
+
+Enable or disable copying of console output to the serial port. The mirror
+is on by default; [SerialInput](../rootfs/lib/serial_input.rb) turns it off
+around a PicoModem session so console text cannot land inside a frame.
+
+### SerialInput
+
+Class: `SerialInput` ([rootfs/lib/serial_input.rb](../rootfs/lib/serial_input.rb))
+
+`SerialInput#poll` reads what the host sent and turns it into
+`Keyboard::Key` objects, which it pushes into the keyboard queue with
+`Keyboard#push_key`. From there input is indistinguishable from the USB
+keyboard, so the IRB session, the line editor and applications all accept
+it. Typed characters are echoed back to the serial port.
+
+## C API
+
+Defined in [usb_device.h](../mrbgems/picoruby-usb-device/include/usb_device.h).
+
+### usb_device_init
+
+```c
+void usb_device_init(void);
+```
+
+Initialize the ring buffer and the TinyUSB device stack on RHPORT 0.
+Called from `harucom_main()` in [main.c](../src/main.c) after
+`usb_host_init()`.
+
+### usb_device_task
+
+```c
+void usb_device_task(void);
+```
+
+Process the device stack and drain the CDC receive FIFO into the ring
+buffer.
+
+### usb_device_read
+
+```c
+int usb_device_read(uint8_t *buf, int maxlen);
+```
+
+Copy up to `maxlen` received bytes into `buf` and return the count.
+Processes the device stack first.
+
+### usb_device_write
+
+```c
+int usb_device_write(const void *buf, int len);
+```
+
+Send `len` bytes, pumping the stack for up to 5 ms while the transmit FIFO
+is full. Returns the number of bytes accepted.
+
+### usb_device_console_write
+
+```c
+int usb_device_console_write(const void *buf, int len);
+```
+
+Mirror of the console output stream, called from `mrb_hal_write()` in
+[hal_machine.c](../src/hal_machine.c). Sends nothing while the mirror is
+off, and sends only what fits once a write has timed out, so an unread
+port cannot slow the console down.
+
+### usb_device_set_console_mirror
+
+```c
+void usb_device_set_console_mirror(bool enabled);
+```
+
+Turn the console mirror on or off.
+
+## USB Identity
+
+| Field | Value |
+|-------|-------|
+| Vendor ID | `0x16C0` |
+| Product ID | `0x4001` |
+| Manufacturer | `Harucom` |
+| Product | `Harucom OS` |
+| Serial | Board unique ID |
+| Class | Misc / Common / IAD (CDC-ACM, 1 interface pair) |
+
+The vendor ID is the one R2P2 uses, so the PicoRuby web terminal lists the
+board among the ports it offers.
+
+Descriptors are in
+[usb_descriptors.c](../mrbgems/picoruby-usb-device/ports/rp2350/usb_descriptors.c);
+class configuration is in [tusb_config.h](../src/tusb_config.h).
+
+## Architecture
+
+This section covers how bytes travel between the host computer and the
+Ruby session in each direction, and how a file transfer takes over the
+port.
+
+### Output
+
+Console output reaches the serial port through the I/O HAL. `Console#write`
+forwards everything it draws on the DVI text screen to `STDOUT`, which
+lands in `mrb_hal_write()`; that function writes to the debug UART and then
+calls `usb_device_console_write()`. A terminal therefore sees the IRB
+prompt's results, `puts` output from scripts and error messages, without
+the line editor's screen drawing (which goes straight to text VRAM).
+
+The transmit path never blocks indefinitely. `usb_device_write()` pumps the
+stack for up to `USB_DEVICE_TX_TIMEOUT_MS` while the FIFO is full, then
+marks the port stalled; the console mirror keeps sending only what fits
+until a write succeeds again.
+
+### Input
+
+`tud_cdc_rx_cb()` moves bytes out of the CDC FIFO into a 1 KB ring buffer
+as soon as the stack reports them, so a burst that arrives while Ruby is
+busy is not lost when the next packet needs the FIFO. The FIFO itself is
+small (256 bytes) because SRAM is scarce; the ring buffer is what holds a
+PicoModem chunk.
+
+`SerialInput#poll` drains the ring buffer and runs a small state machine
+over the bytes:
+
+| Input | Result |
+|-------|--------|
+| `0x02` (Ctrl-B) | Start a PicoModem session |
+| `0x0D`, `0x0A` | `Keyboard::ENTER` |
+| `0x08`, `0x7F` | `Keyboard::BSPACE` |
+| `0x09` | `Keyboard::TAB` |
+| Other `0x01`-`0x1F` | Ctrl-letter key (`Ctrl-C` interrupts, like the keyboard's) |
+| `ESC [` / `ESC O` sequences | Cursor, Home/End, Page Up/Down, Delete, Insert |
+| Lone `ESC` | `Keyboard::ESCAPE` after a 30 ms gap |
+| `0x20`-`0x7E` | Printable key, cached per character |
+| `0xC0`-`0xF4` lead byte | Reassembled into one UTF-8 character |
+
+Letters carry the layout-independent lowercase name and a shift flag, and
+special keys come from `Keyboard.key`, which returns the cached instance
+that `Keyboard::ENTER` and friends compare against.
+
+### File transfer
+
+A bare STX (`0x02`) is the host asking for a PicoModem session, the same
+trigger R2P2's shell uses. `SerialInput` replies with ACK (`0x06`), turns
+the console mirror off and calls `PicoModem.session(USB::Device,
+USB::Device)`, which owns the port until the transfer ends. Frames that
+follow carry their own STX.
+
+File I/O goes through the PicoRuby VFS, so paths address the LittleFS
+filesystem described in [filesystem.md](filesystem.md). Reads stream in
+480 byte chunks with an incremental CRC32; writes are acknowledged chunk by
+chunk and the partial file is unlinked on error.
+
+The session runs inside the `serial` task, so the IRB session on the DVI
+console keeps running; it simply receives no serial input during the
+transfer. Because the session never returns to the task loop while it waits
+for frames, the device stack is pumped from `usb_device_read()` instead.
+
+## References
+
+- [R2P2][r2p2]: PicoRuby shell whose PicoModem protocol and web terminal this implements
+- [TinyUSB][tinyusb]: USB device stack (CDC-ACM class driver)
+- [Pico-PIO-USB][pio-usb]: USB host on RHPORT 1, unaffected by the device role
