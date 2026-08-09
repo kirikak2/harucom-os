@@ -19,11 +19,32 @@ extern "C" {
 /*--------------------------------------------------------------------
  * DEVICE CONFIGURATION (RHPORT 0, native USB PHY)
  *
- * Reserved for future MSC support. Device stack is disabled for now.
+ * The native USB connector runs a single CDC-ACM interface: the serial
+ * console (see doc/serial-console.md).
  *--------------------------------------------------------------------*/
 
-#define CFG_TUSB_RHPORT0_MODE OPT_MODE_DEVICE
-#define CFG_TUD_ENABLED       0
+#ifndef BOARD_TUD_RHPORT
+#define BOARD_TUD_RHPORT 0
+#endif
+
+#define CFG_TUSB_RHPORT0_MODE  OPT_MODE_DEVICE
+#define CFG_TUD_ENABLED        1
+#define CFG_TUD_ENDPOINT0_SIZE 64
+
+/*--------------------------------------------------------------------
+ * DEVICE CLASS DRIVERS
+ *
+ * SRAM is the scarce resource on this board (text VRAM and the DVI line
+ * buffers take most of it), so the receive FIFO stays small: tud_cdc_rx_cb
+ * moves bytes straight into the larger ring buffer in picoruby-usb-device,
+ * which is what actually holds a PicoModem chunk. The transmit FIFO is
+ * kept larger because console output arrives in bursts.
+ *--------------------------------------------------------------------*/
+
+#define CFG_TUD_CDC            1
+#define CFG_TUD_CDC_RX_BUFSIZE 256
+#define CFG_TUD_CDC_TX_BUFSIZE 512
+#define CFG_TUD_CDC_EP_BUFSIZE 128
 
 /*--------------------------------------------------------------------
  * HOST CONFIGURATION (RHPORT 1, PIO-USB)
