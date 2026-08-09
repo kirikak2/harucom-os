@@ -47,6 +47,10 @@ static bool in_tud_task = false;
 /* Whether console output is copied to the serial port */
 static bool console_mirror = true;
 
+/* Last byte the console mirror sent, so a "\r\n" split across two writes
+ * is not given a second carriage return. */
+static uint8_t console_last_byte = 0;
+
 static void
 drain_cdc_rx(void)
 {
@@ -131,22 +135,48 @@ usb_device_write(const void *buf, int len)
   return written;
 }
 
-int
-usb_device_console_write(const void *buf, int len)
+/* Send one run of console bytes verbatim.
+ *
+ * A host that stopped reading must not slow the console down: once a write
+ * has timed out, send only what fits until it drains again. */
+static void
+console_write_chunk(const void *buf, int len)
 {
-  if (!console_mirror) return 0;
+  if (len <= 0) return;
 
-  /* A host that stopped reading must not slow the console down: once a
-   * write has timed out, send only what fits until it drains again. */
   if (tx_stalled) {
-    if (!initialized || len <= 0 || !tud_mounted()) return 0;
+    if (!initialized || !tud_mounted()) return;
     int written = (int)tud_cdc_write(buf, (uint32_t)len);
     tud_cdc_write_flush();
     if (written == len) tx_stalled = false;
-    return written;
+    return;
   }
 
-  return usb_device_write(buf, len);
+  usb_device_write(buf, len);
+}
+
+int
+usb_device_console_write(const void *buf, int len)
+{
+  if (!console_mirror || len <= 0) return 0;
+
+  /* The console draws with bare newlines (the DVI text screen has no
+   * carriage return), and the debug UART gets its CR from pico stdio, so
+   * the terminal on this port needs one added here. */
+  const uint8_t *src = (const uint8_t *)buf;
+  int start = 0;
+  for (int i = 0; i < len; i++) {
+    if (src[i] != '\n') continue;
+    uint8_t prev = (i > 0) ? src[i - 1] : console_last_byte;
+    if (prev == '\r') continue;
+    console_write_chunk(src + start, i - start);
+    console_write_chunk("\r\n", 2);
+    start = i + 1;
+  }
+  console_write_chunk(src + start, len - start);
+  console_last_byte = src[len - 1];
+
+  return len;
 }
 
 void

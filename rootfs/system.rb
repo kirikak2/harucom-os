@@ -60,10 +60,13 @@ DVI::Text.set_resolution(320, 240) if ENV["CONSOLE_ZOOM"] == "2"
 $console = Console.new
 $stdout = $console
 
-# Set up USB keyboard as standard input
+# Set up USB keyboard as standard input. The serial console shares the
+# keyboard queue, and takes the prompts the line editor draws into VRAM.
 $keyboard = Keyboard.new
 $ime = InputMethod.new
-line_editor = LineEditor.new(console: $console, keyboard: $keyboard, ime: $ime)
+$serial = SerialInput.new(keyboard: $keyboard)
+line_editor = LineEditor.new(console: $console, keyboard: $keyboard, ime: $ime,
+                             serial: $serial)
 $stdin = KeyboardInput.new(line_editor: line_editor)
 
 # Keyboard polling background task
@@ -81,7 +84,6 @@ end
 # USB CDC serial console: pumps the device stack and feeds received bytes
 # into the keyboard queue, so the session below can also be driven from a
 # terminal. Ctrl-B starts a PicoModem file transfer.
-$serial = SerialInput.new(keyboard: $keyboard)
 Task.new(name: "serial") do
   begin
     loop do

@@ -16,10 +16,14 @@ class LineEditor
 
   STATUS_ATTR = 0x0F # black on white (inverted), for the status row prompt
 
-  def initialize(console:, keyboard:, ime: nil)
+  # `serial` is an optional writer for the serial console. Prompts are drawn
+  # straight into text VRAM, so unlike everything that goes through $stdout
+  # they are not mirrored to it; they are echoed there explicitly instead.
+  def initialize(console:, keyboard:, ime: nil, serial: nil)
     @console = console
     @keyboard = keyboard
     @ime = ime
+    @serial = serial
     @buffer = Editor::Buffer.new
     @prompt = "> "
     @prompt_cont = "> "
@@ -46,6 +50,7 @@ class LineEditor
     @scroll_left = 0
     @buffer.clear
     @needs_refresh = true
+    echo_prompt(@prompt)
 
     loop do
       if @needs_refresh
@@ -98,6 +103,7 @@ class LineEditor
         @console.write("^C\n")
         @buffer.clear
         @input_start_row = @console.row
+        echo_prompt(@prompt)
       when Keyboard::CTRL_D
         return nil if @buffer.empty?
       when Keyboard::CTRL_L
@@ -138,6 +144,7 @@ class LineEditor
             level = result.indent_level(@buffer.cursor_y)
             @buffer.put("  " * level) if level > 0
           end
+          echo_prompt(@prompt_cont)
         end
       when Keyboard::PAGEUP
         @console.scroll_back(Console.rows - 1)
@@ -169,6 +176,13 @@ class LineEditor
   end
 
   private
+
+  # Show a prompt on the serial console. Input typed there is echoed by
+  # SerialInput and results arrive through the console mirror, so the prompt
+  # is the only piece of the session the serial side would otherwise miss.
+  def echo_prompt(prompt)
+    @serial.write(prompt) if @serial && prompt
+  end
 
   def refresh
     @console.hide_cursor

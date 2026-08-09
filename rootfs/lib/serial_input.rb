@@ -68,6 +68,13 @@ class SerialInput
     true
   end
 
+  # Send text to the serial console. Used for the local echo of typed
+  # characters, and by LineEditor for prompts, which are drawn into text
+  # VRAM and so never reach the console mirror.
+  def write(str)
+    USB::Device.write(str)
+  end
+
   private
 
   def handle_byte(byte)
@@ -180,7 +187,7 @@ class SerialInput
   end
 
   def echo(str)
-    USB::Device.write(str)
+    write(str)
   end
 
   # Keys for printable characters are cached so repeated typing does not
