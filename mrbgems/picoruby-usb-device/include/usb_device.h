@@ -28,9 +28,10 @@ int usb_device_read(uint8_t *buf, int maxlen);
  * than len when the host is not reading. */
 int usb_device_write(const void *buf, int len);
 
-/* Mirror of the console output stream (see mrb_hal_write). Writes through
- * this entry point are dropped while mirroring is off, which is how a
- * binary PicoModem session keeps console text out of its frames. */
+/* Mirror of the console output stream (see mrb_hal_write). Newlines are
+ * sent as CRLF, and writes through this entry point are dropped while
+ * mirroring is off, which is how a binary PicoModem session keeps console
+ * text out of its frames. Returns the number of console bytes handled. */
 int usb_device_console_write(const void *buf, int len);
 void usb_device_set_console_mirror(bool enabled);
 

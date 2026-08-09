@@ -76,7 +76,8 @@ Class: `SerialInput` ([rootfs/lib/serial_input.rb](../rootfs/lib/serial_input.rb
 `Keyboard::Key` objects, which it pushes into the keyboard queue with
 `Keyboard#push_key`. From there input is indistinguishable from the USB
 keyboard, so the IRB session, the line editor and applications all accept
-it. Typed characters are echoed back to the serial port.
+it. Typed characters are echoed back to the serial port with
+`SerialInput#write`, which `LineEditor` also uses for prompts.
 
 ## C API
 
@@ -126,9 +127,9 @@ int usb_device_console_write(const void *buf, int len);
 ```
 
 Mirror of the console output stream, called from `mrb_hal_write()` in
-[hal_machine.c](../src/hal_machine.c). Sends nothing while the mirror is
-off, and sends only what fits once a write has timed out, so an unread
-port cannot slow the console down.
+[hal_machine.c](../src/hal_machine.c). Sends newlines as CRLF, sends
+nothing while the mirror is off, and sends only what fits once a write has
+timed out, so an unread port cannot slow the console down.
 
 ### usb_device_set_console_mirror
 
@@ -167,9 +168,18 @@ port.
 Console output reaches the serial port through the I/O HAL. `Console#write`
 forwards everything it draws on the DVI text screen to `STDOUT`, which
 lands in `mrb_hal_write()`; that function writes to the debug UART and then
-calls `usb_device_console_write()`. A terminal therefore sees the IRB
-prompt's results, `puts` output from scripts and error messages, without
-the line editor's screen drawing (which goes straight to text VRAM).
+calls `usb_device_console_write()`. A terminal therefore sees results,
+`puts` output from scripts and error messages. Newlines become CRLF on the
+way out, because the text screen has no carriage return and the debug UART
+gets its own CR from pico stdio.
+
+What that path does not carry is the line editor's screen drawing, which
+goes straight to text VRAM. The prompt matters there, so `LineEditor` takes
+an optional `serial:` writer and echoes the prompt to it when input starts,
+when a continuation line opens and after Ctrl-C. The rest of the editor's
+rendering (highlighting, the cursor, IME preedit) stays on the DVI screen;
+on the serial side a line is simply the characters `SerialInput` echoed
+back.
 
 The transmit path never blocks indefinitely. `usb_device_write()` pumps the
 stack for up to `USB_DEVICE_TX_TIMEOUT_MS` while the FIFO is full, then
