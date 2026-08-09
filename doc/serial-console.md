@@ -231,6 +231,28 @@ console keeps running; it simply receives no serial input during the
 transfer. Because the session never returns to the task loop while it waits
 for frames, the device stack is pumped from `usb_device_read()` instead.
 
+## Limitations
+
+The serial console is line oriented: it carries what goes through
+`$stdout`, plus the prompt. Full-screen applications (`edit`, the P5 demos,
+the slides) show nothing on it, because they render into text VRAM through
+`Console#put_string_at`, `DVI::Text` and `RubySyntax.draw_line`, none of
+which pass through `Console#write`. The line editor's own rendering
+(highlighting, cursor, IME preedit and candidates) is invisible there for
+the same reason.
+
+Input is not limited in the same way: keys pushed into the queue reach
+whatever is reading it, so a terminal can drive an application it cannot
+see. Edit files over this port with PicoModem instead: download, edit on
+the host, upload.
+
+Mirroring the screen would mean scraping the text VRAM and emitting ANSI
+updates for the cells that changed. `dvi_text_commit()` is the place for
+it: between the buffer swap and the copy back, the new and the previous
+frame are both live, so the diff needs no shadow copy of the 106x37 grid.
+It would also need a reverse table to turn full-width cells back into
+UTF-8, and a transmit budget large enough for a full redraw.
+
 ## References
 
 - [R2P2][r2p2]: PicoRuby shell whose PicoModem protocol and web terminal this implements
