@@ -114,4 +114,7 @@ MRuby::CrossBuild.new("harucom-os-pico2") do |conf|
   conf.gem File.expand_path('../../mrbgems/picoruby-midi_transport', __FILE__)
   conf.gem File.expand_path('../../mrbgems/picoruby-midi', __FILE__)
   conf.gem File.expand_path('../../mrbgems/picoruby-usb_midi_host', __FILE__)
+  # The board as a USB-MIDI device on the native USB connector, next to
+  # the CDC serial console (picoruby-usb-device owns the descriptors)
+  conf.gem File.expand_path('../../mrbgems/picoruby-usb_midi_device', __FILE__)
 end

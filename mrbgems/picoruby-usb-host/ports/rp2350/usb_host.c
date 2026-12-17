@@ -11,14 +11,16 @@
  * handled, and the next one queued, at once whatever the VM is doing: a
  * device streaming MIDI is never left waiting while Ruby draws, prints or
  * collects garbage. The VM's 1 ms tick raises it too (usb_host_tick), and
- * the handler then also runs picoruby-midi's MIDI_tick(): the MIDI clock
- * and scheduled note offs keep time the same way. What runs in the handler: TinyUSB and the class
+ * the handler then also runs picoruby-midi's MIDI_tick() (the MIDI clock,
+ * scheduled note offs, routing) and the device stack (tud_task, through
+ * picoruby-usb-device): MIDI forwarded from a device to the computer
+ * leaves within a millisecond, whatever Ruby is doing. What runs in the handler: TinyUSB and the class
  * drivers' callbacks (the HID keyboard below, picoruby-usb_midi_host's
  * class driver). They allocate nothing and print nothing; anything for
  * task context is marked and handled by usb_host_task().
  *
- * Code in task context that touches what the handler does takes the
- * USB_MIDI_HOST_port_lock() below, which masks the handler. Flash writes
+ * Code in task context that touches what the handler does takes
+ * usb_host_lock() below, which masks the handler. Flash writes
  * disable interrupts, so the handler (which runs from flash and touches
  * PSRAM) never runs during one.
  */
@@ -53,6 +55,10 @@ extern void USB_MIDI_HOST_service(void) __attribute__((weak));
  * the interrupt handler every millisecond (usb_host_tick) so their timing
  * does not depend on the VM */
 extern void MIDI_tick(void) __attribute__((weak));
+
+/* picoruby-usb-device: the device stack (tud_task), run in the same
+ * handler so what the MIDI layer forwards to the computer leaves at once */
+extern void usb_device_irq_task(void) __attribute__((weak));
 
 /* HID keycodes and modifier bits for Ctrl-Alt-Delete reboot */
 #define HID_KEY_DELETE_FORWARD 0x4C
@@ -102,8 +108,12 @@ usb_service_handler(void)
     uint32_t wait = start - (since - 1);
     if (wait > pump_max_wait_us) pump_max_wait_us = wait;
   }
+  /* In this order: what came in from the host port, the MIDI layer
+   * (clock, note offs, routing), then the device stack, which sends on
+   * what the MIDI layer just forwarded to the computer */
   tuh_task();
   if (MIDI_tick) MIDI_tick();
+  if (usb_device_irq_task) usb_device_irq_task();
   uint32_t run = time_us_32() - start;
   if (run > pump_max_run_us) pump_max_run_us = run;
   pump_calls++;
@@ -125,30 +135,44 @@ tuh_event_hook_cb(uint8_t rhport, uint32_t eventid, bool in_isr)
 /* picoruby-usb_midi_host's lock (usb_midi_host_rp2350.h): masks the
  * handler. Nothing to do inside the handler itself. */
 void
-USB_MIDI_HOST_port_lock(void)
+usb_host_lock(void)
 {
   if (service_irq < 0 || __get_current_exception() != 0) return;
   if (lock_depth++ == 0) irq_set_enabled((uint)service_irq, false);
 }
 
 void
-USB_MIDI_HOST_port_unlock(void)
+usb_host_unlock(void)
 {
   if (service_irq < 0 || __get_current_exception() != 0) return;
   if (lock_depth > 0 && --lock_depth == 0) irq_set_enabled((uint)service_irq, true);
 }
 
-/* picoruby-midi's lock (midi_rp2350.h): the same handler runs MIDI_tick() */
+/* The gems' locks are the same one: everything they share runs in this
+ * handler. picoruby-usb_midi_host (usb_midi_host_rp2350.h) */
+void
+USB_MIDI_HOST_port_lock(void)
+{
+  usb_host_lock();
+}
+
+void
+USB_MIDI_HOST_port_unlock(void)
+{
+  usb_host_unlock();
+}
+
+/* picoruby-midi (midi_rp2350.h) */
 void
 MIDI_port_lock(void)
 {
-  USB_MIDI_HOST_port_lock();
+  usb_host_lock();
 }
 
 void
 MIDI_port_unlock(void)
 {
-  USB_MIDI_HOST_port_unlock();
+  usb_host_unlock();
 }
 
 void

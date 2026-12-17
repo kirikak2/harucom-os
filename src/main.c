@@ -35,6 +35,7 @@
 #include "usb_host.h"
 #include "usb_midi_host.h"
 #include "usb_midi_host_rp2350.h"
+#include "usb_midi_device.h"
 #include "midi_rp2350.h"
 #include <mruby/array.h>
 #include <mruby/string.h>
@@ -339,8 +340,10 @@ static void harucom_main(void) {
     /* Initialize USB host (PIO-USB on RHPORT 1) */
     usb_host_init();
 
-    /* Initialize USB device (CDC serial console on the native PHY,
-     * RHPORT 0). Both stacks run on Core 0. */
+    /* Initialize USB device (CDC serial console and USB-MIDI on the native
+     * PHY, RHPORT 0). Both stacks run on Core 0. The MIDI interface is a
+     * transport from boot, so routes can name it before a host connects. */
+    USB_MIDI_DEVICE_init();
     usb_device_init();
 
     /* Pump the USB host stack until enumeration (reset, set address,

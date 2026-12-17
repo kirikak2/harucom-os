@@ -43,7 +43,11 @@ sweep and clocked notes to one, and
 [app/midi_keys.rb](../rootfs/app/midi_keys.rb) draws a keyboard on the DVI
 display with the keys held lit in their channel's colour, velocity bars
 and the sustain pedal, sends MIDI clock to every device, and takes the
-board's buttons: tempo up / down, play / stop, and four notes.
+board's buttons: tempo up / down, play / stop, and four notes. With
+`thru` it also forwards the devices, clock included, to a computer on the
+board's USB connector (picoruby-usb_midi_device), and
+[app/midi_clock_diag.rb](../rootfs/app/midi_clock_diag.rb) counts what
+goes through.
 
 Routes are kept in C, outside the VM: one made by a script stopped with
 Ctrl-C stays until `MIDI.unroute` / `MIDI.unroute_all`. A route from a
@@ -121,31 +125,48 @@ and OUT sit on two MIDIStreaming interfaces keeps a single slot.
 `CFG_TUH_ENUMERATION_BUFSIZE` is 512 bytes: a device whose configuration
 descriptor is longer (large audio interfaces) is not enumerated.
 
-### Two contexts
+### The host stack interrupt
 
-The USB transfers and the MIDI layer run in different contexts:
+USB and MIDI run in the host stack's interrupt handler, below every other
+interrupt, raised by USB events and every millisecond by the VM tick
+(`usb_host_tick()` in [hal_task.c](../src/hal_task.c)), in this order:
 
-- **Transfers** (the class driver, under `tuh_task()`) run in the host
-  stack's interrupt handler ([usb-host-keyboard.md](usb-host-keyboard.md#host-stack-interrupt)):
+- **Transfers from the host port** (the class driver, under `tuh_task()`) ([usb-host-keyboard.md](usb-host-keyboard.md#host-stack-interrupt)):
   a finished IN transfer is stored in the slot's receive ring and the
   next one queued at once, so a device is never held up by the VM. The
   driver allocates nothing there (`USB_MIDI_HOST_start_driver()` sets up
   every slot and registers its transport beforehand) and only marks
   connects and disconnects; `USB_MIDI_HOST_service()` reports them to the
   transport registry from task context.
-- **The MIDI clock and the note scheduler** (`MIDI_tick()`) run in the
-  same handler, raised every millisecond by the VM tick
-  (`usb_host_tick()` in [hal_task.c](../src/hal_task.c)). They keep
-  absolute due times and send what is due, so the clock (F8) and
-  scheduled note offs keep time whatever the VM is doing; a frame waiting
-  for VBlank (up to 16.7 ms) no longer moves them.
-- **Routing and the filters** (`MIDI_task()`'s input pass) run in task
-  context, each time the `usb_host` Ruby task runs.
+- **The MIDI layer** (`MIDI_tick()`): the clock and scheduled note offs,
+  which keep absolute due times, then routing (what the sources received,
+  forwarded along the routes and queued for the filters).
+- **The device stack** (`tud_task()`, through `usb_device_irq_task()` in
+  picoruby-usb-device): what the MIDI layer just forwarded to the
+  computer leaves in the same pass.
 
-Sending from task context, reading a receive ring, and starting,
-stopping or retiming the clock (and triggering a note) take
-`USB_MIDI_HOST_port_lock()` / `MIDI_port_lock()` (both mask the handler)
-for the few microseconds they touch what the handler also does.
+So a device's clock forwarded to the computer keeps its spacing to within
+a millisecond whatever the VM is doing; served from Ruby tasks instead, it
+reached the computer in bunches whenever the VM drew a frame or printed,
+and the computer read 135 BPM as 130. The handler allocates nothing and
+prints nothing; connects and disconnects are reported to the transport
+registry from task context (`USB_MIDI_HOST_service()`,
+`USB_MIDI_DEVICE_service()`), and `MIDI_task()` does nothing once
+`MIDI_tick()` has run.
+
+Writing flash stops all of it. LittleFS disables core 0's interrupts while
+it erases or programs (tens of milliseconds per 4 KB sector erased), and
+the handler could not run then anyway: its code (TinyUSB, the MIDI layer)
+is in flash and the receive rings are in PSRAM, which shares the bus.
+MIDI, the clock included, pauses while a file is saved, a PicoModem
+upload most of all ([serial-console.md](serial-console.md)). Keeping all
+of it in SRAM would take more SRAM than the board has left.
+
+Task context takes `usb_host_lock()` (which masks the handler) for the
+few microseconds it touches what the handler does: sending MIDI, reading
+a receive ring, starting, stopping or retiming the clock, the CDC console
+reading and writing. The route table is read in the handler unlocked, as
+the ESP32 port's input task reads it.
 
 `MIDI.sleep_ms` cannot block in C (the VM's tasks, the USB stack among
 them, would stop), so it sleeps in the VM in short steps and runs the

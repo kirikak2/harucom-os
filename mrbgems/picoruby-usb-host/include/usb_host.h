@@ -15,6 +15,12 @@ void usb_host_init(void);
  * picoruby-midi's clock and note scheduler run on time */
 void usb_host_tick(void);
 
+/* Keep the host stack interrupt out, around code in task context that
+ * touches what it runs (TinyUSB, host and device, and the MIDI layer).
+ * Nests; does nothing inside the handler. */
+void usb_host_lock(void);
+void usb_host_unlock(void);
+
 /* Task-context half of the host stack: tuh_task() itself runs in an
  * interrupt handler (see ports/rp2350/usb_host.c); this prints what the
  * handler left, reports MIDI device connects and runs picoruby-midi's

@@ -206,6 +206,7 @@ add_executable(harucom_os
     mrbgems/picoruby-flash-file/ports/rp2350/flash_file.c
     mrbgems/picoruby-midi/ports/rp2350/midi.c
     mrbgems/picoruby-usb_midi_host/ports/rp2350/usb_midi_host.c
+    mrbgems/picoruby-usb_midi_device/ports/rp2040/usb_midi_device.c
 )
 
 add_dependencies(harucom_os build_picoruby ruby_scripts_gen)
@@ -218,6 +219,9 @@ set(HARUCOM_RELEASE_NAME "harucom_os-${HARUCOM_VERSION}-${HARUCOM_BUILD_DATE}")
 target_compile_definitions(harucom_os PRIVATE
     HARUCOM_VERSION="${HARUCOM_VERSION}"
     HARUCOM_BUILD_DATE="${HARUCOM_BUILD_DATE}"
+    # picoruby-usb_midi_device: on, with picoruby-usb-device's descriptors
+    USB_MIDI_DEVICE_ENABLED=1
+    USB_MIDI_DEVICE_OWN_DESCRIPTORS=0
     PICO_RP2350=1
     PICORB_VM_MRUBY=1
     PICORB_PLATFORM_RP2=1
@@ -275,6 +279,8 @@ target_include_directories(harucom_os PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-midi/ports/rp2350
     ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-usb_midi_host/include
     ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-usb_midi_host/ports/rp2350
+    ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-usb_midi_device/include
+    ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-usb_midi_device/ports/rp2040
     ${PICORUBY_ROOT}/build/${PICORUBY_BUILD_CONFIG}/mrbgems/picoruby-dvi/include
 )
 

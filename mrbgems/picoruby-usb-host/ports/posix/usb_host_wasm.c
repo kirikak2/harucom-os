@@ -29,6 +29,8 @@ void usb_host_init(void) {}
 void usb_host_task(void) {}
 
 void usb_host_tick(void) {}
+void usb_host_lock(void) {}
+void usb_host_unlock(void) {}
 
 void
 usb_host_pump_stats(uint32_t *calls, uint32_t *max_wait_us, uint32_t *max_run_us)

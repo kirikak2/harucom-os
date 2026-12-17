@@ -42,8 +42,9 @@ end
 
 ### USB::Device.task
 
-Process the device stack (TinyUSB's `tud_task()`) and move received bytes
-into the ring buffer. Called from the `serial` background task in
+Have the device stack run now (TinyUSB's `tud_task()` runs in the USB host
+stack's interrupt handler, see below) and report the MIDI interface's host
+connecting or going away. Called from the `serial` background task in
 [system.rb](../rootfs/system.rb).
 
 ### USB::Device.connected? -> bool
@@ -99,8 +100,14 @@ Called from `harucom_main()` in [main.c](../src/main.c) after
 void usb_device_task(void);
 ```
 
-Process the device stack and drain the CDC receive FIFO into the ring
-buffer.
+The task-context half of the device stack: raises the USB host stack's
+interrupt handler, which runs `tud_task()` and drains the CDC receive FIFO
+into the ring buffer (`usb_device_irq_task()`, every millisecond and on
+USB host events). The device is served whatever the VM is doing, which
+keeps MIDI forwarded to the computer on time
+([usb-midi-host.md](usb-midi-host.md#the-host-stack-interrupt)). Reading
+and writing from task context take `usb_host_lock()` around TinyUSB and
+the ring buffer.
 
 ### usb_device_read
 
@@ -144,14 +151,15 @@ Turn the console mirror on or off.
 | Field | Value |
 |-------|-------|
 | Vendor ID | `0x16C0` |
-| Product ID | `0x4001` |
+| Product ID | `0x4009` (CDC and MIDI bits, the R2P2 layout) |
 | Manufacturer | `Harucom` |
 | Product | `Harucom OS` |
 | Serial | Board unique ID |
-| Class | Misc / Common / IAD (CDC-ACM, 1 interface pair) |
+| Class | Misc / Common / IAD (CDC-ACM, 1 interface pair; USB-MIDI, Audio Control + MIDIStreaming) |
 
 The vendor ID is the one R2P2 uses, so the PicoRuby web terminal lists the
-board among the ports it offers.
+board among the ports it offers. The MIDI interface ("Harucom MIDI") is
+picoruby-usb_midi_device's ([usb-midi-host.md](usb-midi-host.md)).
 
 Descriptors are in
 [usb_descriptors.c](../mrbgems/picoruby-usb-device/ports/rp2350/usb_descriptors.c);
@@ -232,6 +240,12 @@ transfer. Because the session never returns to the task loop while it waits
 for frames, the device stack is pumped from `usb_device_read()` instead.
 
 ## Limitations
+
+MIDI pauses during a PicoModem upload. Saving the file programs flash,
+and LittleFS disables core 0's interrupts for each erase and program,
+tens of milliseconds per 4 KB sector; the interrupt that serves USB and
+MIDI (the host port, the clock, routing, this port's MIDI interface)
+waits it out. A download only reads flash, which disables no interrupts.
 
 The serial console is line oriented: it carries what goes through
 `$stdout`, plus the prompt. Full-screen applications (`edit`, the P5 demos,

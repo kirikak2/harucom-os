@@ -46,6 +46,12 @@ extern "C" {
 #define CFG_TUD_CDC_TX_BUFSIZE 512
 #define CFG_TUD_CDC_EP_BUFSIZE 128
 
+/* USB-MIDI device (picoruby-usb_midi_device). Small FIFOs: the gem moves
+ * packets into its own rings from tud_task() */
+#define CFG_TUD_MIDI            1
+#define CFG_TUD_MIDI_RX_BUFSIZE 64
+#define CFG_TUD_MIDI_TX_BUFSIZE 64
+
 /*--------------------------------------------------------------------
  * HOST CONFIGURATION (RHPORT 1, PIO-USB)
  *--------------------------------------------------------------------*/

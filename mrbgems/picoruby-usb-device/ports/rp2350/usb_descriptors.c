@@ -14,7 +14,7 @@
 #include "tusb.h"
 
 #define USB_VID 0x16C0
-#define USB_PID 0x4001 /* 0x4000 | CDC bit, following the R2P2 layout */
+#define USB_PID 0x4009 /* 0x4000 | CDC bit | MIDI bit, following the R2P2 layout */
 #define USB_BCD 0x0200
 
 /*--------------------------------------------------------------------
@@ -58,14 +58,18 @@ tud_descriptor_device_cb(void)
 enum {
   ITF_NUM_CDC = 0,
   ITF_NUM_CDC_DATA,
+  ITF_NUM_MIDI,          /* Audio Control */
+  ITF_NUM_MIDI_STREAMING,
   ITF_NUM_TOTAL,
 };
 
 #define EPNUM_CDC_NOTIF  0x81
 #define EPNUM_CDC_OUT    0x02
 #define EPNUM_CDC_IN     0x82
+#define EPNUM_MIDI_OUT   0x03
+#define EPNUM_MIDI_IN    0x83
 
-#define CONFIG_TOTAL_LEN (TUD_CONFIG_DESC_LEN + TUD_CDC_DESC_LEN)
+#define CONFIG_TOTAL_LEN (TUD_CONFIG_DESC_LEN + TUD_CDC_DESC_LEN + TUD_MIDI_DESC_LEN)
 
 static uint8_t const desc_configuration[] = {
     /* Config number, interface count, string index, total length,
@@ -75,6 +79,10 @@ static uint8_t const desc_configuration[] = {
     /* Interface number, string index, EP notification address and size,
      * EP data address (out, in) and size */
     TUD_CDC_DESCRIPTOR(ITF_NUM_CDC, 4, EPNUM_CDC_NOTIF, 8, EPNUM_CDC_OUT, EPNUM_CDC_IN, 64),
+
+    /* USB-MIDI (picoruby-usb_midi_device): interface number, string index,
+     * EP out and in addresses, EP size */
+    TUD_MIDI_DESCRIPTOR(ITF_NUM_MIDI, 5, EPNUM_MIDI_OUT, EPNUM_MIDI_IN, 64),
 };
 
 uint8_t const *
@@ -94,6 +102,7 @@ enum {
   STRID_PRODUCT,
   STRID_SERIAL,
   STRID_CDC_INTERFACE,
+  STRID_MIDI_INTERFACE,
 };
 
 static char const *string_desc_arr[] = {
@@ -102,6 +111,7 @@ static char const *string_desc_arr[] = {
     "Harucom OS",               /* 2: Product */
     NULL,                       /* 3: Serial, filled from the board ID */
     "Harucom Serial Console",   /* 4: CDC interface */
+    "Harucom MIDI",             /* 5: MIDI interface */
 };
 
 static uint16_t _desc_str[32 + 1];

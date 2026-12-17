@@ -28,3 +28,6 @@
 [submodule "mrbgems/picoruby-usb_midi_host"]
 	path = mrbgems/picoruby-usb_midi_host
 	url = https://github.com/kirikak2/picoruby-usb_midi_host.git
+[submodule "mrbgems/picoruby-usb_midi_device"]
+	path = mrbgems/picoruby-usb_midi_device
+	url = https://github.com/kirikak2/picoruby-usb_midi_device.git

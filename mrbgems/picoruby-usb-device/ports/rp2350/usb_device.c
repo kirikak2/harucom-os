@@ -18,6 +18,7 @@
 
 #include "ringbuffer.h"
 #include "usb_device.h"
+#include "usb_host.h"   /* usb_host_lock(), usb_host_tick() */
 
 /* Power of two, and larger than CFG_TUD_CDC_RX_BUFSIZE so tud_cdc_rx_cb()
  * can drain a full FIFO in one go. */
@@ -39,10 +40,15 @@ static bool initialized = false;
  * reading from it. */
 static bool tx_stalled = false;
 
-/* Guards tud_task() against reentering itself: usb_device_write() pumps the
- * stack while waiting for FIFO space, and it may be called from a TinyUSB
- * callback. */
-static bool in_tud_task = false;
+/*
+ * tud_task() runs in the USB host stack's interrupt handler
+ * (usb_device_irq_task, every millisecond and on USB events), so the
+ * device is served whatever the VM is doing: MIDI forwarded to the
+ * computer leaves at once, clock included. Task context reaches TinyUSB
+ * and the receive ring only under usb_host_lock(), which masks that
+ * handler; to have the stack run now it raises the handler
+ * (usb_host_tick) rather than calling tud_task() itself.
+ */
 
 /* Whether console output is copied to the serial port */
 static bool console_mirror = true;
@@ -61,29 +67,43 @@ drain_cdc_rx(void)
   }
 }
 
+/* Task context: have the handler run the stack now */
 static void
 pump(void)
 {
-  if (in_tud_task) return;
-  in_tud_task = true;
+  usb_host_tick();
+}
+
+/* The USB host stack's interrupt handler */
+void
+usb_device_irq_task(void)
+{
+  if (!initialized) return;
   tud_task();
-  in_tud_task = false;
   drain_cdc_rx();
 }
 
 void
 usb_device_init(void)
 {
+  usb_host_lock();
   RingBuffer_init(rx_rb, USB_DEVICE_RX_BUFFER_SIZE);
   tud_init(BOARD_TUD_RHPORT);
   initialized = true;
+  usb_host_unlock();
 }
+
+/* picoruby-usb_midi_device: reports the host configuring the MIDI
+ * interface, or going away, to the MIDI transport registry. Weak so the
+ * firmware links without the gem. */
+extern void USB_MIDI_DEVICE_service(void) __attribute__((weak));
 
 void
 usb_device_task(void)
 {
   if (!initialized) return;
   pump();
+  if (USB_MIDI_DEVICE_service) USB_MIDI_DEVICE_service();
 }
 
 bool
@@ -96,16 +116,18 @@ int
 usb_device_read(uint8_t *buf, int maxlen)
 {
   if (!initialized || maxlen <= 0) return 0;
-  /* Received bytes only move out of the hardware while the stack runs.
-   * Pumping here keeps a caller that loops on reads without returning to
-   * the polling task (a PicoModem session) supplied. */
+  /* Received bytes only move out of the hardware while the stack runs:
+   * have it run now, for a caller that loops on reads (a PicoModem
+   * session) */
   pump();
+  usb_host_lock();
   int count = 0;
   while (count < maxlen && RingBuffer_pop(rx_rb, &buf[count])) {
     count++;
   }
   /* Bytes the callback could not push now have somewhere to go. */
   drain_cdc_rx();
+  usb_host_unlock();
   return count;
 }
 
@@ -115,15 +137,21 @@ usb_device_write(const void *buf, int len)
   if (!initialized || len <= 0 || !tud_mounted()) return 0;
 
   const uint8_t *src = (const uint8_t *)buf;
+  usb_host_lock();
   int written = (int)tud_cdc_write(src, (uint32_t)len);
   tud_cdc_write_flush();
+  usb_host_unlock();
 
   if (written < len) {
+    /* The FIFO frees as the handler sends: let it run, then write more */
     absolute_time_t deadline = make_timeout_time_ms(USB_DEVICE_TX_TIMEOUT_MS);
     while (written < len) {
       pump();
+      busy_wait_us(100);
+      usb_host_lock();
       written += (int)tud_cdc_write(src + written, (uint32_t)(len - written));
       tud_cdc_write_flush();
+      usb_host_unlock();
       if (time_reached(deadline)) {
         tx_stalled = true;
         break;
@@ -146,8 +174,10 @@ console_write_chunk(const void *buf, int len)
 
   if (tx_stalled) {
     if (!initialized || !tud_mounted()) return;
+    usb_host_lock();
     int written = (int)tud_cdc_write(buf, (uint32_t)len);
     tud_cdc_write_flush();
+    usb_host_unlock();
     if (written == len) tx_stalled = false;
     return;
   }

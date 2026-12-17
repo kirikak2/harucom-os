@@ -12,9 +12,15 @@ extern "C" {
 /* Initialize the USB device stack (CDC-ACM on the native USB PHY, RHPORT 0) */
 void usb_device_init(void);
 
-/* Process the USB device stack. Also drains the CDC receive FIFO into the
- * receive ring buffer. */
+/* Task-context half of the device stack: have the interrupt handler run
+ * tud_task() now, and report the MIDI interface's host connecting or
+ * going away (picoruby-usb_midi_device) */
 void usb_device_task(void);
+
+/* The device stack itself (tud_task, then the CDC receive FIFO into the
+ * receive ring). Called from the USB host stack's interrupt handler, every
+ * millisecond and on USB host events; not from task context. */
+void usb_device_irq_task(void);
 
 /* True once the host has enumerated the device */
 bool usb_device_connected(void);
