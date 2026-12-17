@@ -1,12 +1,20 @@
 # midi_keys: show the keys held on USB-MIDI devices on a piano keyboard,
 # send them MIDI clock, and play them from the board's buttons.
 #
-# Run from IRB:  midi_keys [hires] [noclock] [lowest note] [highest note]
+# Run from IRB:  midi_keys [hires] [noclock] [thru] [lowest note] [highest note]
 #
 #   midi_keys            # 88 keys (A0-C8), 320x240 scaled to the screen
 #   midi_keys 48 84      # C3-C6
 #   midi_keys hires      # 640x480
 #   midi_keys noclock    # send no MIDI clock
+#   midi_keys thru       # forward the devices to a computer on the board's
+#                        # USB connector (USB-MIDI device)
+#   midi_keys noclock thru   # a J-6 as clock master, its clock to the computer
+#
+# With `thru`, everything a device on the host port sends (notes, CC,
+# MIDI clock, Start / Stop, SysEx) goes on to the computer, forwarded in C
+# (MIDI.route). Leave the board's own clock out (`noclock`) when the device
+# is the master, or it would follow the board instead.
 #
 # The second line names the devices, each with "in N/M": MIDI IN transfers
 # completed since it connected / channel messages it sent here. A device
@@ -48,6 +56,7 @@
 require "midi"
 require "usb_midi_host"
 require "board/pad"
+require "usb_midi_device"
 
 G = DVI::Graphics
 
@@ -57,6 +66,8 @@ hires = args.include?("hires")
 args.delete("hires")
 SEND_CLOCK = !args.include?("noclock")
 args.delete("noclock")
+THRU = args.include?("thru")
+args.delete("thru")
 
 DVI.set_mode(DVI::GRAPHICS_MODE)
 PREVIOUS_SIZE = [G.width, G.height]
@@ -360,6 +371,7 @@ end
 
 # --- Devices ---
 
+$pc = THRU ? USB_MIDI_DEVICE.instance : nil
 listening = {}   # slot => device
 $outputs = {}    # slot => MIDI::Device, for the buttons' notes
 names = []
@@ -428,6 +440,7 @@ begin
         slot = dev.slot
         MIDI.on(dev) { |m| $received[slot] += 1; handle(m) }
         MIDI.route(MIDI::Clock, dev, channel: :clock) if SEND_CLOCK
+        MIDI.route(dev, $pc) if $pc   # everything, clock included
         listening[dev.slot] = dev
         $outputs[dev.slot] = MIDI::Device.new(dev)
         $text_changed = true
@@ -437,6 +450,7 @@ begin
         next if dev.connected?
         MIDI.off(dev)
         MIDI.unroute(MIDI::Clock, dev)
+        MIDI.unroute(dev, $pc) if $pc
         listening.delete(slot)
         $outputs.delete(slot)
         $text_changed = true
@@ -445,6 +459,7 @@ begin
         st = d._stats(d.slot)
         "#{device_name(d)} in #{st ? st[0] : "?"}/#{$received[d.slot]}"
       end
+      shown << ($pc.connected? ? "> PC" : "> PC (not connected)") if $pc
       if shown != names
         names = shown
         $text_changed = true
@@ -507,7 +522,10 @@ ensure
   NOTE_BUTTONS.each_with_index { |b, i| button_note(i, false) if (right_was & (1 << b)) != 0 }
   MIDI::Clock.stop if MIDI::Clock.running?
   MIDI.unroute(MIDI::Clock)
-  listening.each_value { |dev| MIDI.off(dev) }
+  listening.each_value do |dev|
+    MIDI.off(dev)
+    MIDI.unroute(dev, $pc) if $pc
+  end
   G.set_resolution(PREVIOUS_SIZE[0], PREVIOUS_SIZE[1])
   DVI.set_mode(DVI::TEXT_MODE)
 end
