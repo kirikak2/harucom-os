@@ -51,6 +51,7 @@ Design documents and implementation notes are in the [doc/](doc/) directory:
 - [P5 drawing library](doc/p5.md)
 - [PSRAM driver](doc/psram.md)
 - [USB host keyboard](doc/usb-host-keyboard.md)
+- [USB-MIDI host](doc/usb-midi-host.md)
 - [Keyboard input](doc/keyboard-input.md)
 - [Filesystem](doc/filesystem.md)
 - [SSD1306 OLED](doc/ssd1306.md)

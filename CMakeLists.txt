@@ -184,6 +184,7 @@ add_executable(harucom_os
     src/hal_task.c
     src/hal_machine.c
     src/psram.c
+    src/psram_heap.c
     src/alloc_diagnostics.c
     src/init_rootfs.c
     ports/picoruby-littlefs/flash_hal.c
@@ -203,6 +204,8 @@ add_executable(harucom_os
     mrbgems/picoruby-usb-device/ports/rp2350/usb_descriptors.c
     mrbgems/harucom-os-dict/ports/rp2350/dict_region.c
     mrbgems/picoruby-flash-file/ports/rp2350/flash_file.c
+    mrbgems/picoruby-midi/ports/rp2350/midi.c
+    mrbgems/picoruby-usb_midi_host/ports/rp2350/usb_midi_host.c
 )
 
 add_dependencies(harucom_os build_picoruby ruby_scripts_gen)
@@ -243,6 +246,7 @@ target_include_directories(harucom_os PRIVATE
     ${PICORUBY_ROOT}/build/${PICORUBY_BUILD_CONFIG}/include
     ${PICORUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/include
     ${PICORUBY_ROOT}/mrbgems/picoruby-mruby/include
+    ${PICORUBY_ROOT}/mrbgems/picoruby-mruby/lib/estalloc
     ${PICORUBY_ROOT}/mrbgems/mruby-compiler/include
     ${PICORUBY_ROOT}/mrbgems/mruby-compiler/lib/prism/include
     ${PICORUBY_ROOT}/mrbgems/picoruby-gpio/include
@@ -266,6 +270,11 @@ target_include_directories(harucom_os PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-pwm-audio/include
     ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-flash-file/include
     ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-dmx/include
+    ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-midi_transport/include
+    ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-midi/include
+    ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-midi/ports/rp2350
+    ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-usb_midi_host/include
+    ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-usb_midi_host/ports/rp2350
     ${PICORUBY_ROOT}/build/${PICORUBY_BUILD_CONFIG}/mrbgems/picoruby-dvi/include
 )
 

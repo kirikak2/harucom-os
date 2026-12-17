@@ -19,3 +19,12 @@
 [submodule "vendor/harucom-os-dict"]
 	path = vendor/harucom-os-dict
 	url = git@github.com:harukasan/harucom-os-dict.git
+[submodule "mrbgems/picoruby-midi"]
+	path = mrbgems/picoruby-midi
+	url = https://github.com/kirikak2/picoruby-midi.git
+[submodule "mrbgems/picoruby-midi_transport"]
+	path = mrbgems/picoruby-midi_transport
+	url = https://github.com/kirikak2/picoruby-midi_transport.git
+[submodule "mrbgems/picoruby-usb_midi_host"]
+	path = mrbgems/picoruby-usb_midi_host
+	url = https://github.com/kirikak2/picoruby-usb_midi_host.git

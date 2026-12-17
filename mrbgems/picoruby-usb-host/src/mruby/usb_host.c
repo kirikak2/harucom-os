@@ -58,6 +58,24 @@ mrb_usb_host_keyboard_modifier(mrb_state *mrb, mrb_value klass)
   return mrb_fixnum_value(usb_host_keyboard_modifier());
 }
 
+/*
+ * USB::Host.pump_stats -> [calls, max_wait_us, max_run_us]
+ *
+ * How the host stack was served since the last call (see
+ * usb_host_pump_stats). Resets the counters.
+ */
+static mrb_value
+mrb_usb_host_pump_stats(mrb_state *mrb, mrb_value klass)
+{
+  uint32_t calls, max_wait_us, max_run_us;
+  usb_host_pump_stats(&calls, &max_wait_us, &max_run_us);
+  mrb_value result = mrb_ary_new_capa(mrb, 3);
+  mrb_ary_push(mrb, result, mrb_fixnum_value((mrb_int)calls));
+  mrb_ary_push(mrb, result, mrb_fixnum_value((mrb_int)max_wait_us));
+  mrb_ary_push(mrb, result, mrb_fixnum_value((mrb_int)max_run_us));
+  return result;
+}
+
 void
 mrb_picoruby_usb_host_gem_init(mrb_state *mrb)
 {
@@ -68,6 +86,8 @@ mrb_picoruby_usb_host_gem_init(mrb_state *mrb)
   mrb_define_module_function_id(mrb, module_Host, MRB_SYM(init), mrb_usb_host_init,
                                 MRB_ARGS_NONE());
   mrb_define_module_function_id(mrb, module_Host, MRB_SYM(task), mrb_usb_host_task,
+                                MRB_ARGS_NONE());
+  mrb_define_module_function_id(mrb, module_Host, MRB_SYM(pump_stats), mrb_usb_host_pump_stats,
                                 MRB_ARGS_NONE());
   mrb_define_module_function_id(mrb, module_Host, MRB_SYM_Q(keyboard_connected),
                                 mrb_usb_host_keyboard_connected, MRB_ARGS_NONE());

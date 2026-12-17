@@ -59,7 +59,10 @@ extern "C" {
 #define CFG_TUH_ENABLED             1
 
 #define CFG_TUH_MAX_SPEED           OPT_MODE_FULL_SPEED
-#define CFG_TUH_ENUMERATION_BUFSIZE 256
+/* Holds the whole configuration descriptor while a device enumerates.
+ * USB-MIDI devices that also have audio interfaces carry long ones; a
+ * device whose descriptor does not fit is not enumerated. */
+#define CFG_TUH_ENUMERATION_BUFSIZE 512
 #define CFG_TUH_HUB                 1
 #define CFG_TUH_DEVICE_MAX          4
 #define CFG_TUH_ENDPOINT_MAX        8

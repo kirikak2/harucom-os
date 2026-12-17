@@ -30,8 +30,12 @@
 #include "pico/stdlib.h"
 #include "picoruby.h"
 #include "psram.h"
+#include "psram_heap.h"
 #include "usb_device.h"
 #include "usb_host.h"
+#include "usb_midi_host.h"
+#include "usb_midi_host_rp2350.h"
+#include "midi_rp2350.h"
 #include <mruby/array.h>
 #include <mruby/string.h>
 
@@ -54,6 +58,11 @@ extern mrb_state *global_mrb;
 /* PSRAM heap passed to mruby */
 static void *heap_pool_g;
 static size_t heap_size_g;
+
+/* PSRAM carved out for the C heap (psram_heap.h), between the graphics
+ * back buffer and the mruby heap. A MIDI device takes about 1 KB of it,
+ * and SysEx gathered for Ruby up to 8 KB per message in flight. */
+#define PSRAM_C_HEAP_SIZE (128 * 1024)
 
 /* Core 1 stack for DVI: only needs enough for dvi_start() init and DMA IRQ.
  * 4 KB is sufficient (dma_irq_handler itself is in SCRATCH_X). */
@@ -278,8 +287,14 @@ static void harucom_main(void) {
     dvi_graphics_set_back_buffer((uint8_t *)heap_pool);
     printf("Graphics back buffer: %u bytes at %p\n", (unsigned)fb_size, heap_pool);
 
-    heap_pool_g = (void *)((uintptr_t)heap_pool + fb_size);
-    heap_size_g = heap_size - fb_size;
+    /* Then a C heap for buffers that do not fit the SRAM malloc arena
+     * (the MIDI layer's queues, rings and SysEx). */
+    void *c_heap_pool = (void *)((uintptr_t)heap_pool + fb_size);
+    psram_heap_init(c_heap_pool, PSRAM_C_HEAP_SIZE);
+    printf("C heap: %u bytes at %p\n", (unsigned)PSRAM_C_HEAP_SIZE, c_heap_pool);
+
+    heap_pool_g = (void *)((uintptr_t)c_heap_pool + PSRAM_C_HEAP_SIZE);
+    heap_size_g = heap_size - fb_size - PSRAM_C_HEAP_SIZE;
     printf("mruby heap: %u bytes at %p\n", (unsigned)heap_size_g, heap_pool_g);
 
     /* Set up text mode before launching DVI on core 1. The VRAM binding must
@@ -312,6 +327,14 @@ static void harucom_main(void) {
     static struct repeating_timer diag_timer;
     add_repeating_timer_ms(1000, dvi_diagnostic_callback, NULL, &diag_timer);
 #endif
+
+    /* USB-MIDI devices share the host stack (picoruby-usb_midi_host's
+     * class driver). Its slots are set up before the host stack starts:
+     * the driver runs in the host stack's interrupt handler, which may
+     * neither allocate nor register a transport. */
+    MIDI_set_allocator(psram_heap_realloc, psram_heap_free);
+    USB_MIDI_HOST_set_allocator(psram_heap_realloc, psram_heap_free);
+    USB_MIDI_HOST_start_driver();
 
     /* Initialize USB host (PIO-USB on RHPORT 1) */
     usb_host_init();

@@ -107,4 +107,11 @@ MRuby::CrossBuild.new("harucom-os-pico2") do |conf|
   conf.gem File.expand_path('../../mrbgems/harucom-os-dict', __FILE__)
   conf.gem File.expand_path('../../mrbgems/picoruby-ruby-syntax', __FILE__)
   conf.gem File.expand_path('../../mrbgems/picoruby-flash-file', __FILE__)
+
+  # USB-MIDI devices on the host port (through a hub, next to the
+  # keyboard). picoruby-midi_transport comes first so the other two take
+  # this copy instead of fetching their GitHub dependency.
+  conf.gem File.expand_path('../../mrbgems/picoruby-midi_transport', __FILE__)
+  conf.gem File.expand_path('../../mrbgems/picoruby-midi', __FILE__)
+  conf.gem File.expand_path('../../mrbgems/picoruby-usb_midi_host', __FILE__)
 end
