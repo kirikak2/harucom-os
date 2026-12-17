@@ -42,7 +42,8 @@ prints what every connected device sends, and
 sweep and clocked notes to one, and
 [app/midi_keys.rb](../rootfs/app/midi_keys.rb) draws a keyboard on the DVI
 display with the keys held lit in their channel's colour, velocity bars
-and the sustain pedal.
+and the sustain pedal, sends MIDI clock to every device, and takes the
+board's buttons: tempo up / down, play / stop, and four notes.
 
 Routes are kept in C, outside the VM: one made by a script stopped with
 Ctrl-C stays until `MIDI.unroute` / `MIDI.unroute_all`. A route from a

@@ -1,10 +1,17 @@
-# midi_keys: show the keys held on USB-MIDI devices on a piano keyboard.
+# midi_keys: show the keys held on USB-MIDI devices on a piano keyboard,
+# send them MIDI clock, and play them from the board's buttons.
 #
-# Run from IRB:  midi_keys [hires] [lowest note] [highest note]
+# Run from IRB:  midi_keys [hires] [noclock] [lowest note] [highest note]
 #
 #   midi_keys            # 88 keys (A0-C8), 320x240 scaled to the screen
 #   midi_keys 48 84      # C3-C6
 #   midi_keys hires      # 640x480
+#   midi_keys noclock    # send no MIDI clock
+#
+# The second line names the devices, each with "in N/M": MIDI IN transfers
+# completed since it connected / channel messages it sent here. A device
+# whose N stays 0 delivers nothing (a Roland J-6 plugged in before the
+# board started does that until it is plugged in again).
 #
 # Plug MIDI devices into the USB host port (through a self-powered hub for
 # a bus-powered device). Every connected device is heard, and devices
@@ -15,7 +22,22 @@
 #   bars           velocity of the notes held
 #
 # All Notes Off / All Sound Off (CC 123 / 120) clear a channel.
-# ESC or Ctrl-C quits.
+#
+# MIDI clock (24 per quarter note) goes to every device connected, from
+# the start, stopped or playing, so a device set to follow it (a J-6 with
+# its sync on USB / auto) takes the tempo. The clock runs in C from the
+# host stack's interrupt, not in Ruby.
+#
+# The board's buttons (Board::Pad):
+#   left pad   up / down     tempo +1 / -1 BPM (hold to repeat)
+#              right         play (MIDI Start)
+#              left          stop (MIDI Stop)
+#   right pad  left, down, up, right
+#                            note on while held, note off on release:
+#                            BUTTON_NOTES on BUTTON_CHANNEL, to every device
+#
+# ESC or Ctrl-C quits: the clock stops (MIDI Stop) and the notes the
+# buttons hold are released.
 #
 # Drawing is kept cheap in two ways. At 320x240 both the buffer drawn into
 # and the one on screen are in SRAM; at 640x480 the drawing buffer is in
@@ -25,6 +47,7 @@
 
 require "midi"
 require "usb_midi_host"
+require "board/pad"
 
 G = DVI::Graphics
 
@@ -32,6 +55,8 @@ G = DVI::Graphics
 args = ARGV.reject { |a| a.end_with?(".rb") }
 hires = args.include?("hires")
 args.delete("hires")
+SEND_CLOCK = !args.include?("noclock")
+args.delete("noclock")
 
 DVI.set_mode(DVI::GRAPHICS_MODE)
 PREVIOUS_SIZE = [G.width, G.height]
@@ -145,12 +170,25 @@ while n <= HIGH
   n += 1
 end
 
+# --- Buttons and transport ---
+
+BUTTON_CHANNEL = 0                    # MIDI channel 1
+BUTTON_VELOCITY = 100
+# Right pad buttons, low note to high, and their notes
+NOTE_BUTTONS = [Board::Pad::LEFT, Board::Pad::DOWN, Board::Pad::UP, Board::Pad::RIGHT]
+BUTTON_NOTES = [60, 64, 67, 72]       # C4 E4 G4 C5
+TEMPO_REPEAT_DELAY_MS = 400
+TEMPO_REPEAT_MS = 60
+COUNT_MASK = 0x3FFFFFFF               # MIDI::Clock._count wraps here
+
 # --- State ---
 
 $held = {}        # note => [channel, velocity], key down
 $sustained = {}   # note => [channel, velocity], released under the pedal
 $pedal = Array.new(16, false)
 $last_event = ""
+$clock_start = 0  # MIDI::Clock._count at the last Start
+$beat = 0         # 1..4 while playing, 0 when stopped
 $changed = {}     # notes to draw again
 $text_changed = true
 
@@ -199,6 +237,8 @@ def control_change(ch, cc, value)
     $text_changed = true
   end
 end
+
+$received = Hash.new(0)   # slot => channel messages heard
 
 def handle(m)
   case m.type
@@ -264,13 +304,23 @@ def draw_text_line(y, left, right = nil)
   end
 end
 
+def transport_text
+  bpm = MIDI::Clock.bpm.round
+  if MIDI::Clock.running?
+    "#{bpm} BPM  > #{"*" * $beat}#{"." * (4 - $beat)}"
+  else
+    "#{bpm} BPM  stop"
+  end
+end
+
 def draw_texts(devices)
   draw_text_line(0, "MIDI keys #{note_name(LOW)}-#{note_name(HIGH)}", $last_event)
   draw_text_line(LINE, devices.empty? ? "(no USB-MIDI device)" : devices.join(", "))
   held = $held.keys.sort.map { |k| note_name(k) }.join(" ")
   held = "-" if held.empty?
-  held = held[0, W / 8 - 8] + ".." if held.size > W / 8 - 6
-  draw_text_line(STATUS_Y, held, $pedal.include?(true) ? "pedal" : "")
+  held += " pedal" if $pedal.include?(true)
+  held = held[0, W / 8 - 22] + ".." if held.size > W / 8 - 20
+  draw_text_line(STATUS_Y, held, transport_text)
 end
 
 # Everything, once at the start
@@ -311,7 +361,52 @@ end
 # --- Devices ---
 
 listening = {}   # slot => device
+$outputs = {}    # slot => MIDI::Device, for the buttons' notes
 names = []
+
+def button_note(index, on)
+  note = BUTTON_NOTES[index]
+  $outputs.each_value do |out|
+    if on
+      out.note_on(note, BUTTON_VELOCITY, channel: BUTTON_CHANNEL)
+    else
+      out.note_off(note, channel: BUTTON_CHANNEL)
+    end
+  end
+  # Shown like a note from a device
+  if on
+    note_on(BUTTON_CHANNEL, note, BUTTON_VELOCITY)
+  else
+    note_off(BUTTON_CHANNEL, note)
+  end
+end
+
+def set_tempo(bpm)
+  MIDI::Clock.bpm = bpm
+  $text_changed = true
+end
+
+def play
+  MIDI::Clock.start
+  $clock_start = MIDI::Clock._count
+  $beat = 1
+  $last_event = "start"
+  $text_changed = true
+end
+
+def stop
+  MIDI::Clock.stop
+  $beat = 0
+  $last_event = "stop"
+  $text_changed = true
+end
+
+left_pad = Board::Pad.new(Board::PAD0_PIN)
+right_pad = Board::Pad.new(Board::PAD1_PIN)
+left_was = 0
+right_was = 0
+tempo_held_since = nil
+tempo_repeated_at = 0
 
 def device_name(dev)
   info = dev.device_info || {}
@@ -330,22 +425,74 @@ begin
       USB_MIDI_HOST.devices.each do |dev|
         next if listening[dev.slot]
         MIDI.off(dev)                     # listeners left by a stopped script
-        MIDI.on(dev) { |m| handle(m) }
+        slot = dev.slot
+        MIDI.on(dev) { |m| $received[slot] += 1; handle(m) }
+        MIDI.route(MIDI::Clock, dev, channel: :clock) if SEND_CLOCK
         listening[dev.slot] = dev
+        $outputs[dev.slot] = MIDI::Device.new(dev)
         $text_changed = true
       end
       listening.keys.each do |slot|
         dev = listening[slot]
         next if dev.connected?
         MIDI.off(dev)
+        MIDI.unroute(MIDI::Clock, dev)
         listening.delete(slot)
+        $outputs.delete(slot)
         $text_changed = true
       end
-      names = listening.values.map { |d| device_name(d) }
+      shown = listening.values.map do |d|
+        st = d._stats(d.slot)
+        "#{device_name(d)} in #{st ? st[0] : "?"}/#{$received[d.slot]}"
+      end
+      if shown != names
+        names = shown
+        $text_changed = true
+      end
     end
 
     while (key = $keyboard.read_char)
       return if key == Keyboard::CTRL_C || key == Keyboard::ESCAPE
+    end
+
+    # Buttons: act on presses (and releases for the notes)
+    left = left_pad.read.state
+    right = right_pad.read.state
+    pressed = left & ~left_was
+    play if (pressed & (1 << Board::Pad::RIGHT)) != 0
+    stop if (pressed & (1 << Board::Pad::LEFT)) != 0
+    tempo_step = 0
+    tempo_step += 1 if left_pad.up?
+    tempo_step -= 1 if left_pad.down?
+    if tempo_step == 0
+      tempo_held_since = nil
+    elsif tempo_held_since.nil?
+      set_tempo(MIDI::Clock.bpm.round + tempo_step)
+      tempo_held_since = now
+      tempo_repeated_at = now
+    elsif now - tempo_held_since >= TEMPO_REPEAT_DELAY_MS &&
+          now - tempo_repeated_at >= TEMPO_REPEAT_MS
+      set_tempo(MIDI::Clock.bpm.round + tempo_step)
+      tempo_repeated_at = now
+    end
+    left_was = left
+    NOTE_BUTTONS.each_with_index do |b, i|
+      bit = 1 << b
+      if (right & bit) != 0 && (right_was & bit) == 0
+        button_note(i, true)
+      elsif (right & bit) == 0 && (right_was & bit) != 0
+        button_note(i, false)
+      end
+    end
+    right_was = right
+
+    # The beat shown while playing
+    if MIDI::Clock.running?
+      beat = ((MIDI::Clock._count - $clock_start) & COUNT_MASK) / 24 % 4 + 1
+      if beat != $beat
+        $beat = beat
+        $text_changed = true
+      end
     end
 
     if draw_changes(names)
@@ -356,6 +503,10 @@ begin
     MIDI.run_filters    # and here, after drawing a frame
   end
 ensure
+  # Release what the buttons hold, stop the clock and take its routes away
+  NOTE_BUTTONS.each_with_index { |b, i| button_note(i, false) if (right_was & (1 << b)) != 0 }
+  MIDI::Clock.stop if MIDI::Clock.running?
+  MIDI.unroute(MIDI::Clock)
   listening.each_value { |dev| MIDI.off(dev) }
   G.set_resolution(PREVIOUS_SIZE[0], PREVIOUS_SIZE[1])
   DVI.set_mode(DVI::TEXT_MODE)
