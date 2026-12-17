@@ -59,11 +59,20 @@ and [usb_midi_host.h](../mrbgems/picoruby-usb_midi_host/include/usb_midi_host.h)
 void MIDI_task(void);
 ```
 
-One pass of the MIDI layer: sends the clock ticks and scheduled note offs
-that are due, and forwards what the input sources have received along the
-routes. `usb_host_task()`
+The input pass of the MIDI layer: forwards what the input sources have
+received along the routes and to the filters. `usb_host_task()`
 ([usb_host.c](../mrbgems/picoruby-usb-host/ports/rp2350/usb_host.c)) calls
 it every time the `usb_host` Ruby task runs.
+
+### MIDI_tick
+
+```c
+void MIDI_tick(void);
+```
+
+Sends the clock ticks and scheduled note offs that are due. The host stack
+interrupt calls it every millisecond; once it has run, `MIDI_task()` leaves
+the clock and the scheduler to it.
 
 ### USB_MIDI_HOST_start_driver
 
@@ -123,16 +132,19 @@ The USB transfers and the MIDI layer run in different contexts:
   every slot and registers its transport beforehand) and only marks
   connects and disconnects; `USB_MIDI_HOST_service()` reports them to the
   transport registry from task context.
-- **The MIDI layer** (`MIDI_task()`: clock, note scheduler, routing) runs
-  in task context, each time the `usb_host` Ruby task runs. The clock and
-  the scheduler keep absolute due times and send what is due; their
-  timing is as fine as that loop, so a script that keeps the VM busy
-  delays them by up to its timeslice. After a stall, at most four late
-  clock ticks go out and the clock restarts from the current time.
+- **The MIDI clock and the note scheduler** (`MIDI_tick()`) run in the
+  same handler, raised every millisecond by the VM tick
+  (`usb_host_tick()` in [hal_task.c](../src/hal_task.c)). They keep
+  absolute due times and send what is due, so the clock (F8) and
+  scheduled note offs keep time whatever the VM is doing; a frame waiting
+  for VBlank (up to 16.7 ms) no longer moves them.
+- **Routing and the filters** (`MIDI_task()`'s input pass) run in task
+  context, each time the `usb_host` Ruby task runs.
 
-Sending from task context, and reading a receive ring, take
-`USB_MIDI_HOST_port_lock()` (masking the handler) for the few
-microseconds they touch what the driver also does.
+Sending from task context, reading a receive ring, and starting,
+stopping or retiming the clock (and triggering a note) take
+`USB_MIDI_HOST_port_lock()` / `MIDI_port_lock()` (both mask the handler)
+for the few microseconds they touch what the handler also does.
 
 `MIDI.sleep_ms` cannot block in C (the VM's tasks, the USB stack among
 them, would stop), so it sleeps in the VM in short steps and runs the

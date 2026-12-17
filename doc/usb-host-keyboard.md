@@ -185,7 +185,8 @@ following resources are assigned to avoid conflicts:
 
 - **DMA channel 2**: PIO-USB USB transactions (channels 0, 1 are used by DVI)
 - **Core 0**: Runs tuh_task() (in the host stack interrupt) and tud_task()
-- **Spare user IRQ**: The host stack interrupt, at the lowest priority
+- **Spare user IRQ**: The host stack interrupt, at the lowest priority;
+  also raised every millisecond by the VM tick to run the MIDI clock
 - **Core 1**: Reserved for DVI output
 - **stdio**: UART only (pico_enable_stdio_usb is disabled because TinyUSB
   host mode requires a project-level [tusb_config.h](../src/tusb_config.h))

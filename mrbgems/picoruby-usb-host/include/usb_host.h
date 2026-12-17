@@ -11,6 +11,10 @@ extern "C" {
 /* Initialize USB host (PIO-USB on RHPORT 1) */
 void usb_host_init(void);
 
+/* Raise the host stack interrupt; call every millisecond (the VM tick) so
+ * picoruby-midi's clock and note scheduler run on time */
+void usb_host_tick(void);
+
 /* Task-context half of the host stack: tuh_task() itself runs in an
  * interrupt handler (see ports/rp2350/usb_host.c); this prints what the
  * handler left, reports MIDI device connects and runs picoruby-midi's

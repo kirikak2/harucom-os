@@ -10,7 +10,9 @@
  * time it queues an event (tuh_event_hook_cb), so a finished transfer is
  * handled, and the next one queued, at once whatever the VM is doing: a
  * device streaming MIDI is never left waiting while Ruby draws, prints or
- * collects garbage. What runs in the handler: TinyUSB and the class
+ * collects garbage. The VM's 1 ms tick raises it too (usb_host_tick), and
+ * the handler then also runs picoruby-midi's MIDI_tick(): the MIDI clock
+ * and scheduled note offs keep time the same way. What runs in the handler: TinyUSB and the class
  * drivers' callbacks (the HID keyboard below, picoruby-usb_midi_host's
  * class driver). They allocate nothing and print nothing; anything for
  * task context is marked and handled by usb_host_task().
@@ -35,7 +37,8 @@
 #include "hardware/watchdog.h"
 
 #include "usb_host.h"
-#include "usb_midi_host_rp2350.h"   /* the lock it defines */
+#include "usb_midi_host_rp2350.h"   /* the locks it defines */
+#include "midi_rp2350.h"
 
 /* picoruby-midi's RP2350 port sends the MIDI clock and scheduled note
  * offs, and reads MIDI input, from the loop that pumps the host stack.
@@ -45,6 +48,11 @@ extern void MIDI_task(void) __attribute__((weak));
 /* picoruby-usb_midi_host: reports connects and disconnects its class driver
  * marked (it may not do so from the interrupt handler) */
 extern void USB_MIDI_HOST_service(void) __attribute__((weak));
+
+/* picoruby-midi's RP2350 port: the clock and the note scheduler, run from
+ * the interrupt handler every millisecond (usb_host_tick) so their timing
+ * does not depend on the VM */
+extern void MIDI_tick(void) __attribute__((weak));
 
 /* HID keycodes and modifier bits for Ctrl-Alt-Delete reboot */
 #define HID_KEY_DELETE_FORWARD 0x4C
@@ -95,6 +103,7 @@ usb_service_handler(void)
     if (wait > pump_max_wait_us) pump_max_wait_us = wait;
   }
   tuh_task();
+  if (MIDI_tick) MIDI_tick();
   uint32_t run = time_us_32() - start;
   if (run > pump_max_run_us) pump_max_run_us = run;
   pump_calls++;
@@ -127,6 +136,25 @@ USB_MIDI_HOST_port_unlock(void)
 {
   if (service_irq < 0 || __get_current_exception() != 0) return;
   if (lock_depth > 0 && --lock_depth == 0) irq_set_enabled((uint)service_irq, true);
+}
+
+/* picoruby-midi's lock (midi_rp2350.h): the same handler runs MIDI_tick() */
+void
+MIDI_port_lock(void)
+{
+  USB_MIDI_HOST_port_lock();
+}
+
+void
+MIDI_port_unlock(void)
+{
+  USB_MIDI_HOST_port_unlock();
+}
+
+void
+usb_host_tick(void)
+{
+  if (service_irq >= 0) irq_set_pending((uint)service_irq);
 }
 
 void
