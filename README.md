@@ -53,6 +53,7 @@ Design documents and implementation notes are in the [doc/](doc/) directory:
 - [USB host keyboard](doc/usb-host-keyboard.md)
 - [Keyboard input](doc/keyboard-input.md)
 - [Filesystem](doc/filesystem.md)
+- [SSD1306 OLED](doc/ssd1306.md)
 - [Browser build](doc/wasm.md)
 
 ## License
