@@ -41,11 +41,13 @@ prints what every connected device sends, and
 [app/midi_send_demo.rb](../rootfs/app/midi_send_demo.rb) sends notes, a CC
 sweep and clocked notes to one, and
 [app/midi_keys.rb](../rootfs/app/midi_keys.rb) draws a keyboard on the DVI
-display with the keys held lit in their channel's colour, velocity bars
-and the sustain pedal, sends MIDI clock to every device, and takes the
-board's buttons: tempo up / down, play / stop, and four notes. With
-`thru` it also forwards the devices, clock included, to a computer on the
-board's USB connector (picoruby-usb_midi_device), and
+display with the keys held lit in their channel's colour (the velocity
+rising from the bottom of the key) and the sustain pedal. Above the
+keyboard, a table of routes between the USB-MIDI devices, the computer on
+the board's USB connector (picoruby-usb_midi_device), the SAM2695 on the
+Grove port ([sam2695.md](sam2695.md)) and the board's clock is edited with
+the board's buttons (left pad: move, right pad: route on / off, play /
+stop), with the tempo row under it, and
 [app/midi_clock_diag.rb](../rootfs/app/midi_clock_diag.rb) counts what
 goes through.
 

@@ -1,62 +1,69 @@
-# midi_keys: show the keys held on USB-MIDI devices on a piano keyboard,
-# send them MIDI clock, and play them from the board's buttons.
+# midi_keys: show the keys held on MIDI devices on a piano keyboard, route
+# the devices to one another from the board's buttons, and send them MIDI
+# clock.
 #
-# Run from IRB:  midi_keys [hires] [noclock] [thru] [lowest note] [highest note]
+# Run from IRB:  midi_keys [hires] [noclock] [thru] [nosam] [lowest note] [highest note]
 #
 #   midi_keys            # 88 keys (A0-C8), 320x240 scaled to the screen
 #   midi_keys 48 84      # C3-C6
 #   midi_keys hires      # 640x480
-#   midi_keys noclock    # send no MIDI clock
-#   midi_keys thru       # forward the devices to a computer on the board's
-#                        # USB connector (USB-MIDI device)
-#   midi_keys noclock thru   # a J-6 as clock master, its clock to the computer
+#   midi_keys noclock    # no MIDI clock to the USB-MIDI devices at first
+#   midi_keys thru       # every USB-MIDI device to the computer at first
+#   midi_keys nosam      # leave the Grove port alone (no SAM2695)
 #
-# With `thru`, everything a device on the host port sends (notes, CC,
-# MIDI clock, Start / Stop, SysEx) goes on to the computer, forwarded in C
-# (MIDI.route). Leave the board's own clock out (`noclock`) when the device
-# is the master, or it would follow the board instead.
+# The devices: the USB-MIDI devices on the host port (through a
+# self-powered hub for a bus-powered device), a computer on the board's
+# USB connector (the board is a USB-MIDI device to it, "PC"), and a
+# SAM2695 unit on the Grove port (UART1, GPIO20 TX / GPIO21 RX). Notes from
+# all of them are shown; devices plugged in while it runs are picked up.
 #
-# The second line names the devices, each with "in N/M": MIDI IN transfers
-# completed since it connected / channel messages it sent here. A device
-# whose N stays 0 delivers nothing (a Roland J-6 plugged in before the
-# board started does that until it is plugged in again).
+# Routes, above the keyboard: a row for each source (the board's clock,
+# then the devices), a column for each destination. A filled box is a
+# route: what the source sends (notes, CC, clock, SysEx) goes on to the
+# destination, forwarded in C (MIDI.route). The Clock row sends only the
+# clock (24 per quarter note, Start / Stop).
 #
-# Plug MIDI devices into the USB host port (through a self-powered hub for
-# a bus-powered device). Every connected device is heard, and devices
-# plugged in while it runs are picked up.
+#   left pad (or the arrow keys)         move
+#   right pad right (or Enter, Space)    route on / off
 #
-#   key colour     MIDI channel of the note
-#   pale colour    note released but held by the sustain pedal (CC 64)
-#   bars           velocity of the notes held
+# Below the routes is the tempo: move down onto it and left / right
+# change the BPM of the board's clock (hold to repeat).
+#
+# Routes live in C and stay when midi_keys quits (the clock's go), and
+# the table shows the routes there, including ones an earlier script left.
+# Leave the board's clock out of a device that is itself the master.
+#
+# The second line names the USB-MIDI devices, each with "in N/M": MIDI IN
+# transfers completed since it connected / channel messages it sent here.
+# A device whose N stays 0 delivers nothing (a Roland J-6 can do that
+# until it is restarted).
+#
+#   key colour     MIDI channel of the note; the strong part rises from the
+#                  bottom of the key with the velocity
+#   pale key       note released but held by the sustain pedal (CC 64)
 #
 # All Notes Off / All Sound Off (CC 123 / 120) clear a channel.
 #
-# MIDI clock (24 per quarter note) goes to every device connected, from
-# the start, stopped or playing, so a device set to follow it (a J-6 with
-# its sync on USB / auto) takes the tempo. The clock runs in C from the
-# host stack's interrupt, not in Ruby.
-#
 # The board's buttons (Board::Pad):
-#   left pad   up / down     tempo +1 / -1 BPM (hold to repeat)
-#              right         play (MIDI Start)
-#              left          stop (MIDI Stop)
-#   right pad  left, down, up, right
-#                            note on while held, note off on release:
-#                            BUTTON_NOTES on BUTTON_CHANNEL, to every device
+#   left pad   up, down, left, right   move in the routes (hold to repeat);
+#                                      on the tempo, left / right: BPM -1 / +1
+#   right pad  right                   route on / off
+#              up                      play (MIDI Start)
+#              down                    stop (MIDI Stop)
 #
-# ESC or Ctrl-C quits: the clock stops (MIDI Stop) and the notes the
-# buttons hold are released.
+# ESC or Ctrl-C quits: the clock stops (MIDI Stop).
 #
 # Drawing is kept cheap in two ways. At 320x240 both the buffer drawn into
 # and the one on screen are in SRAM; at 640x480 the drawing buffer is in
 # PSRAM and every frame is copied from there. And only what changed is
 # drawn again: the buffer keeps the previous frame, so a frame redraws the
-# keys whose state changed, their bars and the text lines that changed.
+# keys whose state changed, the text lines and the routes when they did.
 
 require "midi"
 require "usb_midi_host"
 require "board/pad"
 require "usb_midi_device"
+require "sam2695"
 
 G = DVI::Graphics
 
@@ -68,6 +75,10 @@ SEND_CLOCK = !args.include?("noclock")
 args.delete("noclock")
 THRU = args.include?("thru")
 args.delete("thru")
+USE_SAM = !args.include?("nosam")
+args.delete("nosam")
+SAM_TX_PIN = 20   # Grove J5: UART1
+SAM_RX_PIN = 21
 
 DVI.set_mode(DVI::GRAPHICS_MODE)
 PREVIOUS_SIZE = [G.width, G.height]
@@ -139,9 +150,16 @@ WHITE_H = SMALL ? 70 : 150
 BLACK_W = WHITE_W * 3 / 5 < 3 ? 3 : WHITE_W * 3 / 5
 BLACK_H = WHITE_H * 62 / 100
 KB_Y = H - WHITE_H - LINE * 2 - 4
-BAR_TOP = LINE * 2 + 6
-BAR_BOTTOM = KB_Y - 4   # the bars stand on this line
 STATUS_Y = H - LINE
+
+# The routes, between the two text lines at the top and the keyboard
+PANEL_TOP = LINE * 2 + 4
+PANEL_BOTTOM = KB_Y - 4
+ROW_H = LINE + 2
+LABEL_W = SMALL ? 64 : 110
+GRID_TOP = PANEL_TOP + ROW_H * 2   # under the title and the column names
+GRID_ROWS = (PANEL_BOTTOM - GRID_TOP) / ROW_H
+BOX = ROW_H - 4
 
 # x and width of each key
 KEY_X = Array.new(128, -1)
@@ -160,36 +178,18 @@ while n <= HIGH
   n += 1
 end
 
-# Each key's bar column: a black key's own width, a white key's width less
-# what its black neighbours cover. The columns do not overlap, so one bar
-# can be cleared and drawn again without touching the others.
-BAR_X = Array.new(128, -1)
-BAR_W = Array.new(128, 0)
-n = LOW
-while n <= HIGH
-  if black?(n)
-    BAR_X[n] = KEY_X[n]
-    BAR_W[n] = BLACK_W
-  else
-    left = KEY_X[n]
-    right = KEY_X[n] + WHITE_W
-    left = KEY_X[n - 1] + BLACK_W if n - 1 >= LOW && black?(n - 1)
-    right = KEY_X[n + 1] if n + 1 <= HIGH && black?(n + 1)
-    BAR_X[n] = left
-    BAR_W[n] = right - left
-  end
-  n += 1
-end
-
 # --- Buttons and transport ---
 
-BUTTON_CHANNEL = 0                    # MIDI channel 1
-BUTTON_VELOCITY = 100
-# Right pad buttons, low note to high, and their notes
-NOTE_BUTTONS = [Board::Pad::LEFT, Board::Pad::DOWN, Board::Pad::UP, Board::Pad::RIGHT]
-BUTTON_NOTES = [60, 64, 67, 72]       # C4 E4 G4 C5
-TEMPO_REPEAT_DELAY_MS = 400
-TEMPO_REPEAT_MS = 60
+# Left pad: a direction and the cursor move it makes
+MOVES = [
+  [Board::Pad::UP, -1, 0], [Board::Pad::DOWN, 1, 0],
+  [Board::Pad::LEFT, 0, -1], [Board::Pad::RIGHT, 0, 1],
+]
+REPEAT_DELAY_MS = 400
+REPEAT_MS = 120
+BPM_REPEAT_MS = 50
+MIN_BPM = 20
+MAX_BPM = 300
 COUNT_MASK = 0x3FFFFFFF               # MIDI::Clock._count wraps here
 
 # --- State ---
@@ -269,19 +269,35 @@ end
 
 # --- Drawing ---
 
-# Colour and velocity of a key: [colour, velocity], or nil when up
+# A key's state: [channel, velocity, held], or nil when up. A note
+# released under the pedal is not held.
 def key_state(note)
   if (h = $held[note])
-    [CHANNEL_COLORS[h[0]], h[1]]
+    [h[0], h[1], true]
   elsif (s = $sustained[note])
-    [PALE_COLORS[s[0]], s[1]]
+    [s[0], s[1], false]
   end
+end
+
+# Fill a key: its own colour when up; pale in the channel's colour when
+# down, with the strong colour rising from the bottom by the velocity (a
+# note held by the pedal stays pale). Everything stays inside the key.
+def fill_key(n, x, y, w, h, up_colour)
+  st = key_state(n)
+  unless st
+    G.fill_rect(x, y, w, h, up_colour)
+    return
+  end
+  G.fill_rect(x, y, w, h, PALE_COLORS[st[0]])
+  return unless st[2]
+  vh = h * st[1] / 127
+  vh = 2 if vh < 2
+  G.fill_rect(x, y + h - vh, w, vh, CHANNEL_COLORS[st[0]])
 end
 
 def draw_black_key(n)
   return unless n >= LOW && n <= HIGH && black?(n)
-  st = key_state(n)
-  G.fill_rect(KEY_X[n], KB_Y, BLACK_W, BLACK_H, st ? st[0] : KEY_BLACK)
+  fill_key(n, KEY_X[n], KB_Y, BLACK_W, BLACK_H, KEY_BLACK)
   G.draw_rect(KEY_X[n], KB_Y, BLACK_W, BLACK_H, BLACK)
 end
 
@@ -290,21 +306,11 @@ def draw_key(n)
   if black?(n)
     draw_black_key(n)
   else
-    st = key_state(n)
-    G.fill_rect(KEY_X[n], KB_Y, WHITE_W, WHITE_H, st ? st[0] : WHITE)
+    fill_key(n, KEY_X[n], KB_Y, WHITE_W, WHITE_H, WHITE)
     G.draw_rect(KEY_X[n], KB_Y, WHITE_W, WHITE_H, GRAY)
     draw_black_key(n - 1)
     draw_black_key(n + 1)
   end
-end
-
-def draw_bar(n)
-  G.fill_rect(BAR_X[n], BAR_TOP, BAR_W[n], BAR_BOTTOM - BAR_TOP, BLACK)
-  st = key_state(n)
-  return unless st
-  h = (BAR_BOTTOM - BAR_TOP) * st[1] / 127
-  h = 1 if h < 1
-  G.fill_rect(BAR_X[n], BAR_BOTTOM - h, BAR_W[n], h, st[0])
 end
 
 def draw_text_line(y, left, right = nil)
@@ -337,11 +343,9 @@ end
 # Everything, once at the start
 def draw_all(devices)
   G.fill_rect(0, 0, W, H, BLACK)
-  G.draw_line(KB_X, BAR_BOTTOM, KB_X + KB_W - 1, BAR_BOTTOM, DARK)
   n = LOW
   while n <= HIGH
     draw_key(n) unless black?(n)   # each white key draws its black neighbours
-    draw_bar(n)
     n += 1
   end
   n = LOW
@@ -352,50 +356,210 @@ def draw_all(devices)
     n += 1
   end
   draw_texts(devices)
+  draw_routes
 end
 
 # What changed since the last frame. True if anything was drawn.
 def draw_changes(devices)
-  return false if $changed.empty? && !$text_changed
-  $changed.each_key do |n|
-    draw_key(n)
-    draw_bar(n)
-  end
+  return false if $changed.empty? && !$text_changed && !$routes_changed
+  $changed.each_key { |n| draw_key(n) }
   $changed.clear
   if $text_changed
     $text_changed = false
     draw_texts(devices)
   end
+  if $routes_changed
+    $routes_changed = false
+    draw_routes
+  end
   true
+end
+
+# --- Routes ---
+
+# An end of a route: a source (row), a destination (column) or both
+class Endpoint
+  attr_reader :key, :name, :short, :obj
+
+  def initialize(key, name, obj, short = nil)
+    @key = key
+    @name = name
+    @obj = obj
+    @short = short || name   # for the narrow columns
+  end
+
+  def bit
+    MIDI.route_bit(@obj)
+  end
+
+  def connected?
+    @obj.equal?(MIDI::Clock) || @obj.connected?
+  end
+end
+
+$sources = []      # Endpoints, rows
+$dests = []        # Endpoints, columns
+$cur_row = 0
+$cur_col = 0
+$row_off = 0       # first row shown
+$routes_changed = true
+$route_state = nil # what the table last showed, to see a change
+
+# `s` cut to fit `width` pixels
+def fit(s, width)
+  s = s[0, s.size - 1] while s.size > 1 && G.text_width(s, FONT) > width
+  s
+end
+
+def routed?(src, dst)
+  (MIDI._route_targets_of(src.bit) & dst.bit) != 0
+end
+
+# What the table shows, to tell when to draw it again
+def route_state
+  state = []
+  $sources.each do |src|
+    state << src.key << src.connected? << MIDI._route_targets_of(src.bit)
+  end
+  $dests.each { |d| state << d.key << d.connected? }
+  state << $cur_row << $cur_col << MIDI::Clock.bpm.round
+  state
+end
+
+def col_w
+  w = (W - LABEL_W - 4) / ($dests.empty? ? 1 : $dests.size)
+  max = SMALL ? 48 : 96
+  w > max ? max : w
+end
+
+def draw_routes
+  G.fill_rect(0, PANEL_TOP, W, PANEL_BOTTOM - PANEL_TOP, BLACK)
+  G.draw_text(2, PANEL_TOP + 1, "Routes", TEXT, FONT)
+  help = SMALL ? "L: move  R>: on/off" : "left pad: move   right pad right: on / off"
+  G.draw_text(W - G.text_width(help, FONT) - 2, PANEL_TOP + 1, help, DIM_TEXT, FONT)
+  cw = col_w
+  y = PANEL_TOP + ROW_H
+  G.draw_text(2, y + 1, "from > to", DIM_TEXT, FONT)
+  $dests.each_with_index do |d, c|
+    x = LABEL_W + c * cw
+    G.draw_text(x + 1, y + 1, fit(d.short, cw - 3), d.connected? ? TEXT : DIM_TEXT, FONT)
+  end
+  GRID_ROWS.times do |i|
+    r = $row_off + i
+    y = GRID_TOP + i * ROW_H
+    if r == $sources.size
+      draw_tempo_row(y)
+      break
+    end
+    src = $sources[r]
+    break unless src
+    G.fill_rect(0, y, LABEL_W - 2, ROW_H, DARK) if r == $cur_row
+    G.draw_text(2, y + 1, fit(src.name, LABEL_W - 6), src.connected? ? TEXT : DIM_TEXT, FONT)
+    targets = MIDI._route_targets_of(src.bit)
+    $dests.each_with_index do |d, c|
+      x = LABEL_W + c * cw
+      bx = x + (cw - BOX) / 2
+      by = y + (ROW_H - BOX) / 2
+      if r == $cur_row && c == $cur_col
+        G.fill_rect(x + 1, y, cw - 2, ROW_H, DARK)
+      end
+      if d.bit == src.bit
+        G.draw_line(bx + 2, by + BOX / 2, bx + BOX - 3, by + BOX / 2, GRAY)
+      elsif (targets & d.bit) != 0
+        G.fill_rect(bx, by, BOX, BOX, src.key == :clock ? 0xFC : 0x1C)
+      else
+        G.draw_rect(bx, by, BOX, BOX, GRAY)
+      end
+    end
+  end
+  if row_count > GRID_ROWS
+    more = "#{$row_off + 1}-#{$row_off + GRID_ROWS}/#{row_count}"
+    G.draw_text(W - G.text_width(more, FONT) - 2, PANEL_TOP + ROW_H + 1, more, DIM_TEXT, FONT)
+  end
+end
+
+# The tempo row, under the sources: selected, it is highlighted and
+# left / right change the BPM
+def draw_tempo_row(y)
+  selected = tempo_row?
+  G.fill_rect(0, y, W, ROW_H, selected ? DARK : BLACK)
+  G.draw_text(2, y + 1, "Tempo", selected ? TEXT : DIM_TEXT, FONT)
+  bpm = "#{MIDI::Clock.bpm.round} BPM"
+  text = selected ? "< #{bpm} >" : bpm
+  G.draw_text(LABEL_W + 2, y + 1, text, selected ? 0xFC : TEXT, FONT)
+end
+
+# The rows: the sources, then the tempo
+def row_count
+  $sources.size + 1
+end
+
+def tempo_row?
+  $cur_row == $sources.size
+end
+
+def change_bpm(step)
+  bpm = MIDI::Clock.bpm.round + step
+  bpm = MIN_BPM if bpm < MIN_BPM
+  bpm = MAX_BPM if bpm > MAX_BPM
+  MIDI::Clock.bpm = bpm
+  $text_changed = true    # the status line shows it too
+  $routes_changed = true
+end
+
+def move_cursor(dr, dc)
+  if tempo_row? && dr == 0
+    change_bpm(dc)
+    return
+  end
+  $cur_row += dr
+  $cur_col += dc
+  clamp_cursor
+  $routes_changed = true
+end
+
+def clamp_cursor
+  $cur_row = row_count - 1 if $cur_row >= row_count
+  $cur_row = 0 if $cur_row < 0
+  $cur_col = $dests.size - 1 if $cur_col >= $dests.size
+  $cur_col = 0 if $cur_col < 0
+  $row_off = $cur_row if $cur_row < $row_off
+  $row_off = $cur_row - GRID_ROWS + 1 if $cur_row >= $row_off + GRID_ROWS
+end
+
+def toggle_route
+  src = $sources[$cur_row]
+  dst = $dests[$cur_col]
+  return unless src && dst && src.bit != dst.bit
+  if routed?(src, dst)
+    MIDI.unroute(src.obj, dst.obj)
+    $last_event = "#{src.name} > #{dst.name} off"
+  elsif MIDI.route(src.obj, dst.obj, channel: src.key == :clock ? :clock : nil)
+    $last_event = "#{src.name} > #{dst.name} on"
+  else
+    $last_event = "route table full"
+  end
+  $text_changed = true
+  $routes_changed = true
 end
 
 # --- Devices ---
 
-$pc = THRU ? USB_MIDI_DEVICE.instance : nil
+$pc = USB_MIDI_DEVICE.instance
+$sam = nil
+if USE_SAM
+  sam = SAM2695.new(SAM_TX_PIN, SAM_RX_PIN)
+  $sam = sam if sam.connected? && sam.transport_id != 0
+end
 listening = {}   # slot => device
-$outputs = {}    # slot => MIDI::Device, for the buttons' notes
 names = []
 
-def button_note(index, on)
-  note = BUTTON_NOTES[index]
-  $outputs.each_value do |out|
-    if on
-      out.note_on(note, BUTTON_VELOCITY, channel: BUTTON_CHANNEL)
-    else
-      out.note_off(note, channel: BUTTON_CHANNEL)
-    end
-  end
-  # Shown like a note from a device
-  if on
-    note_on(BUTTON_CHANNEL, note, BUTTON_VELOCITY)
-  else
-    note_off(BUTTON_CHANNEL, note)
-  end
-end
-
-def set_tempo(bpm)
-  MIDI::Clock.bpm = bpm
-  $text_changed = true
+# Listen to the PC and the SAM2695 too: their notes are shown
+MIDI.off($pc)
+MIDI.on($pc) { |m| handle(m) }
+if $sam
+  MIDI.off($sam)
+  MIDI.on($sam) { |m| handle(m) }
 end
 
 def play
@@ -417,13 +581,32 @@ left_pad = Board::Pad.new(Board::PAD0_PIN)
 right_pad = Board::Pad.new(Board::PAD1_PIN)
 left_was = 0
 right_was = 0
-tempo_held_since = nil
-tempo_repeated_at = 0
+move_held = nil      # [direction, since, last repeat] while one is held
 
 def device_name(dev)
   info = dev.device_info || {}
   name = info[:product].to_s
   name.empty? ? "slot #{dev.slot}" : name
+end
+
+# The rows and columns, from what is there now
+def update_endpoints(listening)
+  clock = Endpoint.new(:clock, "Clock", MIDI::Clock)
+  devices = []
+  devices << Endpoint.new(:sam, "SAM2695", $sam, "SAM") if $sam
+  devices << Endpoint.new(:pc, "PC", $pc)
+  listening.keys.sort.each do |slot|
+    dev = listening[slot]
+    devices << Endpoint.new(slot, device_name(dev), dev)
+  end
+  $sources = [clock] + devices
+  $dests = devices
+  clamp_cursor
+  state = route_state
+  if state != $route_state
+    $route_state = state
+    $routes_changed = true
+  end
 end
 
 begin
@@ -439,27 +622,28 @@ begin
         MIDI.off(dev)                     # listeners left by a stopped script
         slot = dev.slot
         MIDI.on(dev) { |m| $received[slot] += 1; handle(m) }
-        MIDI.route(MIDI::Clock, dev, channel: :clock) if SEND_CLOCK
-        MIDI.route(dev, $pc) if $pc   # everything, clock included
+        if SEND_CLOCK && (MIDI._route_targets_of(MIDI::Clock.transport_id) & dev.transport_id) == 0
+          MIDI.route(MIDI::Clock, dev, channel: :clock)
+        end
+        MIDI.route(dev, $pc) if THRU   # everything, clock included
         listening[dev.slot] = dev
-        $outputs[dev.slot] = MIDI::Device.new(dev)
         $text_changed = true
       end
       listening.keys.each do |slot|
         dev = listening[slot]
         next if dev.connected?
+        # Its routes go with it: the slot may come back as another device
         MIDI.off(dev)
-        MIDI.unroute(MIDI::Clock, dev)
-        MIDI.unroute(dev, $pc) if $pc
+        MIDI.unroute(dev)
+        $sources.each { |src| MIDI.unroute(src.obj, dev) unless src.bit == dev.transport_id }
         listening.delete(slot)
-        $outputs.delete(slot)
         $text_changed = true
       end
       shown = listening.values.map do |d|
         st = d._stats(d.slot)
         "#{device_name(d)} in #{st ? st[0] : "?"}/#{$received[d.slot]}"
       end
-      shown << ($pc.connected? ? "> PC" : "> PC (not connected)") if $pc
+      update_endpoints(listening)
       if shown != names
         names = shown
         $text_changed = true
@@ -468,37 +652,43 @@ begin
 
     while (key = $keyboard.read_char)
       return if key == Keyboard::CTRL_C || key == Keyboard::ESCAPE
+      if key == Keyboard::UP
+        move_cursor(-1, 0)
+      elsif key == Keyboard::DOWN
+        move_cursor(1, 0)
+      elsif key == Keyboard::LEFT
+        move_cursor(0, -1)
+      elsif key == Keyboard::RIGHT
+        move_cursor(0, 1)
+      elsif key == Keyboard::ENTER || key.char == " "
+        toggle_route
+      end
     end
 
     # Buttons: act on presses (and releases for the notes)
+    # Buttons. Left pad: move, repeating while held (one direction at a
+    # time: the first one pressed). Right pad: act on presses.
     left = left_pad.read.state
     right = right_pad.read.state
-    pressed = left & ~left_was
-    play if (pressed & (1 << Board::Pad::RIGHT)) != 0
-    stop if (pressed & (1 << Board::Pad::LEFT)) != 0
-    tempo_step = 0
-    tempo_step += 1 if left_pad.up?
-    tempo_step -= 1 if left_pad.down?
-    if tempo_step == 0
-      tempo_held_since = nil
-    elsif tempo_held_since.nil?
-      set_tempo(MIDI::Clock.bpm.round + tempo_step)
-      tempo_held_since = now
-      tempo_repeated_at = now
-    elsif now - tempo_held_since >= TEMPO_REPEAT_DELAY_MS &&
-          now - tempo_repeated_at >= TEMPO_REPEAT_MS
-      set_tempo(MIDI::Clock.bpm.round + tempo_step)
-      tempo_repeated_at = now
+    if move_held && (left & (1 << move_held[0][0])) == 0
+      move_held = nil
+    end
+    if move_held.nil?
+      m = MOVES.find { |mv| (left & ~left_was & (1 << mv[0])) != 0 }
+      if m
+        move_cursor(m[1], m[2])
+        move_held = [m, now, now]
+      end
+    elsif now - move_held[1] >= REPEAT_DELAY_MS &&
+          now - move_held[2] >= (tempo_row? && move_held[0][1] == 0 ? BPM_REPEAT_MS : REPEAT_MS)
+      move_cursor(move_held[0][1], move_held[0][2])
+      move_held[2] = now
     end
     left_was = left
-    NOTE_BUTTONS.each_with_index do |b, i|
-      bit = 1 << b
-      if (right & bit) != 0 && (right_was & bit) == 0
-        button_note(i, true)
-      elsif (right & bit) == 0 && (right_was & bit) != 0
-        button_note(i, false)
-      end
-    end
+    pressed = right & ~right_was
+    toggle_route if (pressed & (1 << Board::Pad::RIGHT)) != 0
+    play if (pressed & (1 << Board::Pad::UP)) != 0
+    stop if (pressed & (1 << Board::Pad::DOWN)) != 0
     right_was = right
 
     # The beat shown while playing
@@ -518,14 +708,13 @@ begin
     MIDI.run_filters    # and here, after drawing a frame
   end
 ensure
-  # Release what the buttons hold, stop the clock and take its routes away
-  NOTE_BUTTONS.each_with_index { |b, i| button_note(i, false) if (right_was & (1 << b)) != 0 }
+  # Stop the clock and take its routes away
   MIDI::Clock.stop if MIDI::Clock.running?
   MIDI.unroute(MIDI::Clock)
-  listening.each_value do |dev|
-    MIDI.off(dev)
-    MIDI.unroute(dev, $pc) if $pc
-  end
+  # Routes between the devices stay; the listeners go
+  listening.each_value { |dev| MIDI.off(dev) }
+  MIDI.off($pc)
+  MIDI.off($sam) if $sam
   G.set_resolution(PREVIOUS_SIZE[0], PREVIOUS_SIZE[1])
   DVI.set_mode(DVI::TEXT_MODE)
 end
