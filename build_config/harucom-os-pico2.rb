@@ -68,6 +68,23 @@ MRuby::CrossBuild.new("harucom-os-pico2") do |conf|
   conf.gem core: 'picoruby-io-console'
   conf.gem core: 'picoruby-editor'
   conf.gem core: 'picoruby-sandbox'
+  # R2P2 binary transfer protocol (RBTP) over the CDC serial console.
+  # Pulls in picoruby-crc and mruby-pack as dependencies.
+  conf.gem core: 'picoruby-picomodem'
+  # SSD1306 OLED over I2C (doc/ssd1306.md). picoruby-ssd1306 brings
+  # picoruby-i2c, picoruby-vram and picoruby-bdffont; the font gems give
+  # SSD1306#draw_text its terminus_* and shinonome_* faces.
+  #
+  # The font gems must come before picoruby-ssd1306. Its mrblib runs
+  # BDFFont.setup while the VM opens, which does `require "shinonome"` and
+  # then includes Shinonome::Drawable. For a built-in gem require only
+  # returns false, so a font gem not yet initialized raises NameError
+  # there, mrb_open stops, and every gem after it (DVI, USB host,
+  # keyboard) is left uninitialized: the board boots to a blank screen.
+  conf.gem core: 'picoruby-i2c'
+  conf.gem core: 'picoruby-terminus'
+  conf.gem core: 'picoruby-shinonome'
+  conf.gem core: 'picoruby-ssd1306'
 
   # Exact rational time arithmetic for the Johakyu pattern core
   # (rootfs/lib/johakyu/); C-backed Rational keeps pattern queries off
@@ -85,8 +102,23 @@ MRuby::CrossBuild.new("harucom-os-pico2") do |conf|
   conf.gem File.expand_path('../../mrbgems/picoruby-dmx', __FILE__)
   conf.gem File.expand_path('../../mrbgems/picoruby-dvi', __FILE__)
   conf.gem File.expand_path('../../mrbgems/picoruby-usb-host', __FILE__)
+  conf.gem File.expand_path('../../mrbgems/picoruby-usb-device', __FILE__)
   conf.gem File.expand_path('../../mrbgems/picoruby-keyboard-input', __FILE__)
   conf.gem File.expand_path('../../mrbgems/harucom-os-dict', __FILE__)
   conf.gem File.expand_path('../../mrbgems/picoruby-ruby-syntax', __FILE__)
   conf.gem File.expand_path('../../mrbgems/picoruby-flash-file', __FILE__)
+
+  # USB-MIDI devices on the host port (through a hub, next to the
+  # keyboard). picoruby-midi_transport comes first so the other two take
+  # this copy instead of fetching their GitHub dependency.
+  conf.gem File.expand_path('../../mrbgems/picoruby-midi_transport', __FILE__)
+  conf.gem File.expand_path('../../mrbgems/picoruby-midi', __FILE__)
+  conf.gem File.expand_path('../../mrbgems/picoruby-usb_midi_host', __FILE__)
+  # The board as a USB-MIDI device on the native USB connector, next to
+  # the CDC serial console (picoruby-usb-device owns the descriptors)
+  conf.gem File.expand_path('../../mrbgems/picoruby-usb_midi_device', __FILE__)
+  # MIDI over a UART (31250 baud), e.g. a SAM2695 synth (M5Stack Unit Synth)
+  # on the Grove port: GPIO20 is UART1 TX there
+  conf.gem File.expand_path('../../mrbgems/picoruby-uart_midi', __FILE__)
+  conf.gem File.expand_path('../../mrbgems/picoruby-sam2695', __FILE__)
 end

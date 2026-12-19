@@ -19,11 +19,38 @@ extern "C" {
 /*--------------------------------------------------------------------
  * DEVICE CONFIGURATION (RHPORT 0, native USB PHY)
  *
- * Reserved for future MSC support. Device stack is disabled for now.
+ * The native USB connector runs a single CDC-ACM interface: the serial
+ * console (see doc/serial-console.md).
  *--------------------------------------------------------------------*/
 
-#define CFG_TUSB_RHPORT0_MODE OPT_MODE_DEVICE
-#define CFG_TUD_ENABLED       0
+#ifndef BOARD_TUD_RHPORT
+#define BOARD_TUD_RHPORT 0
+#endif
+
+#define CFG_TUSB_RHPORT0_MODE  OPT_MODE_DEVICE
+#define CFG_TUD_ENABLED        1
+#define CFG_TUD_ENDPOINT0_SIZE 64
+
+/*--------------------------------------------------------------------
+ * DEVICE CLASS DRIVERS
+ *
+ * SRAM is the scarce resource on this board (text VRAM and the DVI line
+ * buffers take most of it), so the receive FIFO stays small: tud_cdc_rx_cb
+ * moves bytes straight into the larger ring buffer in picoruby-usb-device,
+ * which is what actually holds a PicoModem chunk. The transmit FIFO is
+ * kept larger because console output arrives in bursts.
+ *--------------------------------------------------------------------*/
+
+#define CFG_TUD_CDC            1
+#define CFG_TUD_CDC_RX_BUFSIZE 256
+#define CFG_TUD_CDC_TX_BUFSIZE 512
+#define CFG_TUD_CDC_EP_BUFSIZE 128
+
+/* USB-MIDI device (picoruby-usb_midi_device). Small FIFOs: the gem moves
+ * packets into its own rings from tud_task() */
+#define CFG_TUD_MIDI            1
+#define CFG_TUD_MIDI_RX_BUFSIZE 64
+#define CFG_TUD_MIDI_TX_BUFSIZE 64
 
 /*--------------------------------------------------------------------
  * HOST CONFIGURATION (RHPORT 1, PIO-USB)
@@ -38,7 +65,10 @@ extern "C" {
 #define CFG_TUH_ENABLED             1
 
 #define CFG_TUH_MAX_SPEED           OPT_MODE_FULL_SPEED
-#define CFG_TUH_ENUMERATION_BUFSIZE 256
+/* Holds the whole configuration descriptor while a device enumerates.
+ * USB-MIDI devices that also have audio interfaces carry long ones; a
+ * device whose descriptor does not fit is not enumerated. */
+#define CFG_TUH_ENUMERATION_BUFSIZE 512
 #define CFG_TUH_HUB                 1
 #define CFG_TUH_DEVICE_MAX          4
 #define CFG_TUH_ENDPOINT_MAX        8

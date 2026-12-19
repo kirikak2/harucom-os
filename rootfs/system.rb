@@ -40,6 +40,7 @@ require "input_method_tcode"
 require "line_editor"
 require "keyboard_input"
 require "ruby_syntax"
+require "serial_input"
 
 # Install keyboard layout selected via ENV["KEYBOARD_LAYOUT"]. Layouts are
 # bundled in the picoruby-keyboard-input mrbgem as pre-compiled bytecode
@@ -59,10 +60,13 @@ DVI::Text.set_resolution(320, 240) if ENV["CONSOLE_ZOOM"] == "2"
 $console = Console.new
 $stdout = $console
 
-# Set up USB keyboard as standard input
+# Set up USB keyboard as standard input. The serial console shares the
+# keyboard queue, and takes the prompts the line editor draws into VRAM.
 $keyboard = Keyboard.new
 $ime = InputMethod.new
-line_editor = LineEditor.new(console: $console, keyboard: $keyboard, ime: $ime)
+$serial = SerialInput.new(keyboard: $keyboard)
+line_editor = LineEditor.new(console: $console, keyboard: $keyboard, ime: $ime,
+                             serial: $serial)
 $stdin = KeyboardInput.new(line_editor: line_editor)
 
 # Keyboard polling background task
@@ -74,6 +78,21 @@ Task.new(name: "keyboard") do
     end
   rescue Exception => e
     puts "keyboard task error: #{e.message} (#{e.class})"
+  end
+end
+
+# USB CDC serial console: pumps the device stack and feeds received bytes
+# into the keyboard queue, so the session below can also be driven from a
+# terminal. Ctrl-B starts a PicoModem file transfer.
+Task.new(name: "serial") do
+  begin
+    loop do
+      USB::Device.task
+      $serial.poll
+      Task.pass
+    end
+  rescue Exception => e
+    puts "serial task error: #{e.message} (#{e.class})"
   end
 end
 

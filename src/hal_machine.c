@@ -25,6 +25,7 @@
 #include "machine.h"
 #include "ringbuffer.h"
 #include "io-console.h"
+#include "usb_device.h"
 
 /* Forward declarations */
 int mrb_hal_write(int fd, const void *buf, int nbytes);
@@ -157,6 +158,12 @@ poll_stdio_to_ringbuffer(void)
   }
 }
 
+/*
+ * Console output goes to the debug UART and, when a host is attached, to
+ * the USB CDC serial console.  Everything the DVI console prints is
+ * mirrored through here (Console#write forwards to STDOUT), so an IRB
+ * session is readable over the serial port.
+ */
 int
 mrb_hal_write(int fd, const void *buf, int nbytes)
 {
@@ -165,6 +172,7 @@ mrb_hal_write(int fd, const void *buf, int nbytes)
   for (int i = 0; i < nbytes; i++) {
     putchar(p[i]);
   }
+  usb_device_console_write(buf, nbytes);
   return nbytes;
 }
 
@@ -264,19 +272,20 @@ mrb_hal_abort(const char *s)
 
 /*-------------------------------------
  *
- * USB Device (stubs)
+ * USB Device
  *
  *------------------------------------*/
 
 void
 Machine_tud_task(void)
 {
+  usb_device_task();
 }
 
 bool
 Machine_tud_mounted_q(void)
 {
-  return false;
+  return usb_device_connected();
 }
 
 /*-------------------------------------

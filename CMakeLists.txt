@@ -182,8 +182,10 @@ add_custom_target(ruby_scripts_gen DEPENDS ${CMAKE_BINARY_DIR}/ruby_scripts.h)
 add_executable(harucom_os
     src/main.c
     src/hal_task.c
+    src/midi_glue.c
     src/hal_machine.c
     src/psram.c
+    src/psram_heap.c
     src/alloc_diagnostics.c
     src/init_rootfs.c
     ports/picoruby-littlefs/flash_hal.c
@@ -197,9 +199,16 @@ add_executable(harucom_os
     ${PICORUBY_ROOT}/mrbgems/picoruby-pwm/ports/rp2040/pwm.c
     ${PICORUBY_ROOT}/mrbgems/picoruby-io-console/ports/rp2040/io-console.c
     ${PICORUBY_ROOT}/mrbgems/picoruby-watchdog/ports/rp2040/watchdog.c
+    ${PICORUBY_ROOT}/mrbgems/picoruby-i2c/ports/rp2040/i2c.c
     mrbgems/picoruby-usb-host/ports/rp2350/usb_host.c
+    mrbgems/picoruby-usb-device/ports/rp2350/usb_device.c
+    mrbgems/picoruby-usb-device/ports/rp2350/usb_descriptors.c
     mrbgems/harucom-os-dict/ports/rp2350/dict_region.c
     mrbgems/picoruby-flash-file/ports/rp2350/flash_file.c
+    mrbgems/picoruby-midi/ports/rp2350/midi.c
+    mrbgems/picoruby-usb_midi_host/ports/rp2350/usb_midi_host.c
+    mrbgems/picoruby-usb_midi_device/ports/rp2040/usb_midi_device.c
+    mrbgems/picoruby-uart_midi/ports/rp2350/uart_midi.c
 )
 
 add_dependencies(harucom_os build_picoruby ruby_scripts_gen)
@@ -212,6 +221,9 @@ set(HARUCOM_RELEASE_NAME "harucom_os-${HARUCOM_VERSION}-${HARUCOM_BUILD_DATE}")
 target_compile_definitions(harucom_os PRIVATE
     HARUCOM_VERSION="${HARUCOM_VERSION}"
     HARUCOM_BUILD_DATE="${HARUCOM_BUILD_DATE}"
+    # picoruby-usb_midi_device: on, with picoruby-usb-device's descriptors
+    USB_MIDI_DEVICE_ENABLED=1
+    USB_MIDI_DEVICE_OWN_DESCRIPTORS=0
     PICO_RP2350=1
     PICORB_VM_MRUBY=1
     PICORB_PLATFORM_RP2=1
@@ -240,6 +252,7 @@ target_include_directories(harucom_os PRIVATE
     ${PICORUBY_ROOT}/build/${PICORUBY_BUILD_CONFIG}/include
     ${PICORUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/include
     ${PICORUBY_ROOT}/mrbgems/picoruby-mruby/include
+    ${PICORUBY_ROOT}/mrbgems/picoruby-mruby/lib/estalloc
     ${PICORUBY_ROOT}/mrbgems/mruby-compiler/include
     ${PICORUBY_ROOT}/mrbgems/mruby-compiler/lib/prism/include
     ${PICORUBY_ROOT}/mrbgems/picoruby-gpio/include
@@ -258,14 +271,25 @@ target_include_directories(harucom_os PRIVATE
     ${PICORUBY_ROOT}/mrbgems/picoruby-irq/include
     ${PICORUBY_ROOT}/mrbgems/picoruby-pwm/include
     ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-usb-host/include
+    ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-usb-device/include
     ${CMAKE_CURRENT_LIST_DIR}/mrbgems/harucom-os-dict/include
     ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-pwm-audio/include
     ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-flash-file/include
     ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-dmx/include
+    ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-midi_transport/include
+    ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-midi/include
+    ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-midi/ports/rp2350
+    ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-usb_midi_host/include
+    ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-usb_midi_host/ports/rp2350
+    ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-usb_midi_device/include
+    ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-usb_midi_device/ports/rp2040
+    ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-uart_midi/include
+    ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-uart_midi/ports/rp2350
     ${PICORUBY_ROOT}/build/${PICORUBY_BUILD_CONFIG}/mrbgems/picoruby-dvi/include
 )
 
-# Enable UART output for debug (USB stdio disabled for USB host mode)
+# Enable UART output for debug. The SDK's USB stdio stays off because the
+# device stack is driven by picoruby-usb-device with its own descriptors.
 pico_enable_stdio_uart(harucom_os 1)
 pico_enable_stdio_usb(harucom_os 0)
 
@@ -283,7 +307,9 @@ target_link_libraries(harucom_os
     pico_rand
     hardware_sync
     hardware_watchdog
+    hardware_i2c
     tinyusb_host
+    tinyusb_device
     tinyusb_pico_pio_usb
     mruby
     picoruby-dvi

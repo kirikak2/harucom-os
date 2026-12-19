@@ -16,6 +16,7 @@
 
 #include "picoruby.h"
 #include "task_hal.h"
+#include "usb_host.h"
 
 /* Defined in hal_machine.c */
 void hal_stdin_init(void);
@@ -56,6 +57,9 @@ alarm_handler(void)
   hw_clear_bits(&timer_hw->intr, 1u << ALARM_NUM);
 
   mrb_tick(mrb_);
+
+  /* The USB host stack interrupt, which also runs the MIDI clock */
+  usb_host_tick();
 
   __dmb();
   in_tick_processing = false;

@@ -52,9 +52,10 @@ Initialize PIO-USB host and TinyUSB. Called once at startup from C
 
 ### USB::Host.task
 
-Process the USB host stack (calls [TinyUSB][tinyusb]'s `tuh_task()`
-internally). Runs in a PicoRuby background task so that USB callbacks are
-processed cooperatively alongside the main application:
+Run the task-context half of the USB host stack: print what the
+interrupt handler that runs [TinyUSB][tinyusb]'s `tuh_task()` left, report
+USB-MIDI device connects, and run the MIDI layer (see
+[usb-midi-host.md](usb-midi-host.md)). Runs in a PicoRuby background task:
 
 ```ruby
 Task.new(name: "usb_host") do
@@ -111,8 +112,20 @@ host. Called once at startup before the mruby VM starts.
 void usb_host_task(void);
 ```
 
-Process the USB host stack. Calls `tuh_task()` to dispatch enumeration and
-HID report callbacks.
+The task-context half of the host stack. `tuh_task()` itself, with the
+enumeration and the HID report callbacks, runs in an interrupt handler
+(see [Host stack interrupt](#host-stack-interrupt)).
+
+### usb_host_pump_stats
+
+```c
+void usb_host_pump_stats(uint32_t *calls, uint32_t *max_wait_us, uint32_t *max_run_us);
+```
+
+How the host stack was served since the last call: how many times
+`tuh_task()` ran, the longest wait from an event to its handling and the
+longest run, in microseconds. Resets the counters. Ruby:
+`USB::Host.pump_stats`, printed by `app/usb_stats.rb`.
 
 ### usb_host_keyboard_connected
 
@@ -171,7 +184,9 @@ PIO-USB shares Core 0 and the DMA controller with other subsystems. The
 following resources are assigned to avoid conflicts:
 
 - **DMA channel 2**: PIO-USB USB transactions (channels 0, 1 are used by DVI)
-- **Core 0**: Runs both tuh_task() and tud_task()
+- **Core 0**: Runs tuh_task() (in the host stack interrupt) and tud_task()
+- **Spare user IRQ**: The host stack interrupt, at the lowest priority;
+  also raised every millisecond by the VM tick to run the MIDI clock
 - **Core 1**: Reserved for DVI output
 - **stdio**: UART only (pico_enable_stdio_usb is disabled because TinyUSB
   host mode requires a project-level [tusb_config.h](../src/tusb_config.h))
@@ -192,6 +207,7 @@ other Core 0 IRQs are assigned lower priorities:
 | TIMER0_IRQ_2     | 0x00     | PIO-USB SOF timer            |
 | TIMER0_IRQ_0     | 0x20     | mruby task scheduler tick    |
 | DMA_IRQ_1        | 0x40     | DVI scanline render (Core 1) |
+| Spare user IRQ   | lowest   | Host stack (`tuh_task()`)    |
 
 ### HID Report Processing
 
@@ -215,6 +231,27 @@ event queue or buffering):
   - [src/mruby/usb_host.c](../mrbgems/picoruby-usb-host/src/mruby/usb_host.c) — Ruby bindings (USB::Host module)
   - [ports/rp2350/usb_host.c](../mrbgems/picoruby-usb-host/ports/rp2350/usb_host.c) — TinyUSB + PIO-USB implementation
 - [src/tusb_config.h](../src/tusb_config.h) — Project-level TinyUSB config
+
+### Host stack interrupt
+
+`tuh_task()` runs in the handler of a spare user IRQ at the lowest
+priority, not in the Ruby task. TinyUSB calls `tuh_event_hook_cb()` every
+time it queues an event (a finished transfer, an attach); the hook sets
+the IRQ pending, so the event is handled, and the next transfer queued,
+within microseconds whatever the VM is doing. Served from Ruby, a device
+waited out every stretch the VM spent elsewhere (printing a line, drawing,
+collecting garbage, about 25 ms each), and a device streaming MIDI (a
+sequencer's clock) could fall behind its own rhythm.
+
+What runs in the handler (TinyUSB and the class drivers' callbacks)
+allocates nothing and prints nothing: the HID callbacks leave their log
+lines, and picoruby-usb_midi_host its connects and disconnects, for
+`usb_host_task()`. Code in task context that touches what the handler
+does (sending MIDI, reading the receive rings) takes
+`USB_MIDI_HOST_port_lock()`, which masks the IRQ. Flash writes disable
+interrupts, so the handler (which runs from flash and touches PSRAM)
+never runs during one. Plugging a device in still stops core 0 for about
+450 ms: TinyUSB waits out contact bounce in `tuh_task()`.
 
 ## References
 

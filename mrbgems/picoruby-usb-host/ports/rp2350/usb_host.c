@@ -2,21 +2,52 @@
  * USB Host implementation for RP2350 using PIO-USB
  *
  * PIO-USB provides a software USB host controller on RHPORT 1.
- * The native USB PHY (RHPORT 0) is reserved for device mode (future MSC).
- * Both tuh_task() and tud_task() run on Core 0.
+ * The native USB PHY (RHPORT 0) runs the device stack (picoruby-usb-device).
+ * Both stacks run on Core 0.
+ *
+ * tuh_task() runs in a low-priority interrupt handler (a spare user IRQ),
+ * not in the Ruby task that calls USB::Host.task. TinyUSB raises it every
+ * time it queues an event (tuh_event_hook_cb), so a finished transfer is
+ * handled, and the next one queued, at once whatever the VM is doing: a
+ * device streaming MIDI is never left waiting while Ruby draws, prints or
+ * collects garbage. The VM's 1 ms tick raises it too (usb_host_tick).
+ *
+ * The firmware can run more in the same handler, after tuh_task(), with
+ * usb_host_add_irq_hook() (a MIDI layer's clock and routing, the device
+ * stack), and in task context, from usb_host_task(), with
+ * usb_host_add_task_hook(). This file knows nothing of what runs there.
+ *
+ * What runs in the handler (TinyUSB, the class drivers' callbacks, the
+ * HID keyboard below, the hooks) allocates nothing and prints nothing;
+ * anything for task context is marked and handled by usb_host_task().
+ *
+ * Code in task context that touches what the handler does takes
+ * usb_host_lock() below, which masks the handler. Flash writes
+ * disable interrupts, so the handler (which runs from flash and touches
+ * PSRAM) never runs during one.
  */
 
 #include <stdio.h>
 #include <string.h>
 
 #include "hardware/gpio.h"
+#include "pico/time.h"
 #include "hardware/irq.h"
 #include "pio_usb.h"
 #include "tusb.h"
 
+#include "pico/platform.h"
+#include "hardware/sync.h"
 #include "hardware/watchdog.h"
 
 #include "usb_host.h"
+
+/* What runs besides the host stack (usb_host_add_irq_hook / _task_hook) */
+#define USB_HOST_MAX_HOOKS 4
+static usb_host_hook_t irq_hooks[USB_HOST_MAX_HOOKS];
+static volatile uint32_t irq_hook_count;
+static usb_host_hook_t task_hooks[USB_HOST_MAX_HOOKS];
+static uint32_t task_hook_count;
 
 /* HID keycodes and modifier bits for Ctrl-Alt-Delete reboot */
 #define HID_KEY_DELETE_FORWARD 0x4C
@@ -37,6 +68,97 @@ static uint8_t keyboard_dev_addr = 0;
 static uint8_t keyboard_instance = 0;
 static uint8_t keyboard_modifier_state = 0;
 static uint8_t keyboard_keycodes_state[6] = {0};
+
+/* Log lines the HID callbacks leave for usb_host_task() to print: they run
+ * in the interrupt handler, where printf could wait on the stdio lock held
+ * by the code it interrupted */
+#define KB_LOG_CONNECTED    0x01
+#define KB_LOG_DISCONNECTED 0x02
+#define KB_LOG_REPORT_FAIL  0x04
+static volatile uint8_t keyboard_log;
+
+/* The interrupt that runs tuh_task(), -1 until usb_host_init() */
+static int service_irq = -1;
+static uint32_t lock_depth;
+
+/* usb_host_pump_stats() */
+static volatile uint32_t pump_calls;
+static volatile uint32_t pump_max_wait_us;
+static volatile uint32_t pump_max_run_us;
+static volatile uint32_t pump_pending_since;   /* time_us_32() + 1, 0: none */
+
+static void
+usb_service_handler(void)
+{
+  uint32_t start = time_us_32();
+  uint32_t since = pump_pending_since;
+  pump_pending_since = 0;
+  if (since != 0) {
+    uint32_t wait = start - (since - 1);
+    if (wait > pump_max_wait_us) pump_max_wait_us = wait;
+  }
+  /* What came in from the host port first, then the hooks in the order
+   * they were added */
+  tuh_task();
+  uint32_t hooks = irq_hook_count;
+  for (uint32_t i = 0; i < hooks; i++) irq_hooks[i]();
+  uint32_t run = time_us_32() - start;
+  if (run > pump_max_run_us) pump_max_run_us = run;
+  pump_calls++;
+}
+
+/* TinyUSB queued an event (from the PIO-USB interrupt, or from task
+ * context): have the handler run */
+void
+tuh_event_hook_cb(uint8_t rhport, uint32_t eventid, bool in_isr)
+{
+  (void)rhport;
+  (void)eventid;
+  (void)in_isr;
+  if (service_irq < 0) return;
+  if (pump_pending_since == 0) pump_pending_since = time_us_32() + 1;
+  irq_set_pending((uint)service_irq);
+}
+
+/* Masks the handler. Nothing to do inside the handler itself. */
+void
+usb_host_lock(void)
+{
+  if (service_irq < 0 || __get_current_exception() != 0) return;
+  if (lock_depth++ == 0) irq_set_enabled((uint)service_irq, false);
+}
+
+void
+usb_host_unlock(void)
+{
+  if (service_irq < 0 || __get_current_exception() != 0) return;
+  if (lock_depth > 0 && --lock_depth == 0) irq_set_enabled((uint)service_irq, true);
+}
+
+bool
+usb_host_add_irq_hook(usb_host_hook_t fn)
+{
+  uint32_t n = irq_hook_count;
+  if (fn == NULL || n >= USB_HOST_MAX_HOOKS) return false;
+  irq_hooks[n] = fn;
+  __dmb();                /* the handler sees the entry before the count */
+  irq_hook_count = n + 1;
+  return true;
+}
+
+bool
+usb_host_add_task_hook(usb_host_hook_t fn)
+{
+  if (fn == NULL || task_hook_count >= USB_HOST_MAX_HOOKS) return false;
+  task_hooks[task_hook_count++] = fn;
+  return true;
+}
+
+void
+usb_host_tick(void)
+{
+  if (service_irq >= 0) irq_set_pending((uint)service_irq);
+}
 
 void
 usb_host_init(void)
@@ -62,13 +184,49 @@ usb_host_init(void)
    * Core 0 IRQs (UART, etc.), which would break USB timing. */
   irq_set_priority(TIMER0_IRQ_2, PICO_HIGHEST_IRQ_PRIORITY);
 
+  /* tuh_task() from here on runs in this handler, below every other
+   * interrupt (the PIO-USB SOF timer, the VM tick) */
+  service_irq = user_irq_claim_unused(true);
+  irq_set_exclusive_handler((uint)service_irq, usb_service_handler);
+  irq_set_priority((uint)service_irq, PICO_LOWEST_IRQ_PRIORITY);
+  irq_set_enabled((uint)service_irq, true);
+  irq_set_pending((uint)service_irq);
+
   printf("USB Host initialized (PIO-USB on GPIO %d)\n", HARUCOM_USBH_DP_PIN);
 }
 
+/* Task context: what the interrupt handler left to do here */
 void
 usb_host_task(void)
 {
-  tuh_task();
+  if (service_irq < 0) {
+    tuh_task();
+  } else {
+    irq_set_pending((uint)service_irq);   /* in case an event went unseen */
+  }
+
+  uint8_t log = keyboard_log;
+  if (log != 0) {
+    keyboard_log = 0;
+    if (log & KB_LOG_CONNECTED) printf("USB keyboard connected\n");
+    if (log & KB_LOG_REPORT_FAIL) printf("USB keyboard: failed to request report\n");
+    if (log & KB_LOG_DISCONNECTED) printf("USB keyboard disconnected\n");
+  }
+
+  for (uint32_t i = 0; i < task_hook_count; i++) task_hooks[i]();
+}
+
+void
+usb_host_pump_stats(uint32_t *calls, uint32_t *max_wait_us, uint32_t *max_run_us)
+{
+  uint32_t ints = save_and_disable_interrupts();
+  *calls = pump_calls;
+  *max_wait_us = pump_max_wait_us;
+  *max_run_us = pump_max_run_us;
+  pump_calls = 0;
+  pump_max_wait_us = 0;
+  pump_max_run_us = 0;
+  restore_interrupts(ints);
 }
 
 bool
@@ -102,13 +260,13 @@ tuh_hid_mount_cb(uint8_t dev_addr, uint8_t instance, uint8_t const *desc_report,
   uint8_t const itf_protocol = tuh_hid_interface_protocol(dev_addr, instance);
 
   if (itf_protocol == HID_ITF_PROTOCOL_KEYBOARD) {
-    printf("USB keyboard connected (dev_addr=%d, instance=%d)\n", dev_addr, instance);
+    keyboard_log |= KB_LOG_CONNECTED;
     keyboard_dev_addr = dev_addr;
     keyboard_instance = instance;
     keyboard_connected_flag = true;
 
     if (!tuh_hid_receive_report(dev_addr, instance)) {
-      printf("USB keyboard: failed to request report\n");
+      keyboard_log |= KB_LOG_REPORT_FAIL;
     }
   }
 }
@@ -117,7 +275,7 @@ void
 tuh_hid_umount_cb(uint8_t dev_addr, uint8_t instance)
 {
   if (dev_addr == keyboard_dev_addr && instance == keyboard_instance) {
-    printf("USB keyboard disconnected\n");
+    keyboard_log |= KB_LOG_DISCONNECTED;
     keyboard_connected_flag = false;
     keyboard_dev_addr = 0;
     keyboard_instance = 0;

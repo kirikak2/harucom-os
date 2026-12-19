@@ -232,6 +232,28 @@ picotool otp set FLASH_DEVINFO 0xbc80
 picotool otp set BOOT_FLAGS0 0x20
 ```
 
+## Memory layout
+
+[main.c](../src/main.c) divides PSRAM, from the start of the window:
+
+| Region | Size | Use |
+|--------|------|-----|
+| Graphics back buffer | 307,200 B | 640x480 double buffering (`dvi_graphics_set_back_buffer`) |
+| C heap | 128 KB (`PSRAM_C_HEAP_SIZE`) | C buffers that do not fit SRAM ([psram_heap.h](../src/psram_heap.h)) |
+| mruby heap | the rest | the VM (`mrb_open_with_custom_alloc`) |
+
+newlib's `malloc` only has the SRAM between `.bss` and the core 0 stack,
+a few kilobytes. The C heap is a second [estalloc][estalloc] pool for
+buffers that are larger: `psram_heap_malloc`, `psram_heap_calloc`,
+`psram_heap_realloc` and `psram_heap_free`. The USB-MIDI layer takes its
+queues, rings and SysEx buffers from it
+([usb-midi-host.md](usb-midi-host.md)). Only Core 0 in task context may
+use it: PSRAM is unreachable while flash is programmed, Core 1 must not
+read it (see [dvi/stability.md](dvi/stability.md)), and it is not for
+DMA or USB transfer buffers.
+
+[estalloc]: https://github.com/picoruby/estalloc
+
 ## References
 
 - [APS6404L-3SQR datasheet (AP Memory)](https://www.apmemory.com/en/downloadFiles/032411212009597427)

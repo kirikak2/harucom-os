@@ -309,10 +309,15 @@ class Keyboard
 
     @previous_keycodes = current_keycodes
 
-    if result
-      @queue.push(result)
-      @ctrl_c_flag = true if result == CTRL_C
-    end
+    push_key(result)
+  end
+
+  # Queue a key from a source other than the USB keyboard (e.g. the serial
+  # console). Ignores nil so callers can pass an unresolved lookup.
+  def push_key(key)
+    return unless key
+    @queue.push(key)
+    @ctrl_c_flag = true if key == CTRL_C
   end
 
   # Read one queued key input.
