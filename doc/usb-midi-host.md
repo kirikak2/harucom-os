@@ -67,7 +67,8 @@ void MIDI_task(void);
 The input pass of the MIDI layer: forwards what the input sources have
 received along the routes and to the filters. `usb_host_task()`
 ([usb_host.c](../mrbgems/picoruby-usb-host/ports/rp2350/usb_host.c)) calls
-it every time the `usb_host` Ruby task runs.
+it, as a task hook [midi_glue.c](../src/midi_glue.c) adds, every time the
+`usb_host` Ruby task runs.
 
 ### MIDI_tick
 
@@ -76,8 +77,8 @@ void MIDI_tick(void);
 ```
 
 Sends the clock ticks and scheduled note offs that are due. The host stack
-interrupt calls it every millisecond; once it has run, `MIDI_task()` leaves
-the clock and the scheduler to it.
+interrupt calls it every millisecond, as a hook midi_glue.c adds; once it
+has run, `MIDI_task()` leaves the clock and the scheduler to it.
 
 ### USB_MIDI_HOST_start_driver
 
@@ -144,6 +145,16 @@ interrupt, raised by USB events and every millisecond by the VM tick
 - **The device stack** (`tud_task()`, through `usb_device_irq_task()` in
   picoruby-usb-device): what the MIDI layer just forwarded to the
   computer leaves in the same pass.
+
+picoruby-usb-host knows nothing of the last two:
+[midi_glue.c](../src/midi_glue.c) adds them to the handler with
+`usb_host_add_irq_hook()`, in that order, and adds
+`USB_MIDI_HOST_service()`, `MIDI_task()` and `USB_MIDI_DEVICE_service()`
+to the task side (`usb_host_add_task_hook()`,
+`usb_device_add_task_hook()`). It also defines the gems' port locks,
+`USB_MIDI_HOST_port_lock()` and
+`MIDI_port_lock()`, as `usb_host_lock()`: none of the gems
+knows that they all run in the same handler.
 
 So a device's clock forwarded to the computer keeps its spacing to within
 a millisecond whatever the VM is doing; served from Ruby tasks instead, it

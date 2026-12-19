@@ -182,6 +182,7 @@ add_custom_target(ruby_scripts_gen DEPENDS ${CMAKE_BINARY_DIR}/ruby_scripts.h)
 add_executable(harucom_os
     src/main.c
     src/hal_task.c
+    src/midi_glue.c
     src/hal_machine.c
     src/psram.c
     src/psram_heap.c

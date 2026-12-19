@@ -37,6 +37,7 @@
 #include "usb_midi_host_rp2350.h"
 #include "usb_midi_device.h"
 #include "midi_rp2350.h"
+#include "midi_glue.h"
 #include <mruby/array.h>
 #include <mruby/string.h>
 
@@ -336,6 +337,9 @@ static void harucom_main(void) {
     MIDI_set_allocator(psram_heap_realloc, psram_heap_free);
     USB_MIDI_HOST_set_allocator(psram_heap_realloc, psram_heap_free);
     USB_MIDI_HOST_start_driver();
+    /* The USB stacks run the MIDI layer (and the device stack) in the host
+     * stack's interrupt handler: see midi_glue.c */
+    midi_glue_init();
 
     /* Initialize USB host (PIO-USB on RHPORT 1) */
     usb_host_init();

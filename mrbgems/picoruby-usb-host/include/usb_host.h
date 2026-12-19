@@ -12,19 +12,28 @@ extern "C" {
 void usb_host_init(void);
 
 /* Raise the host stack interrupt; call every millisecond (the VM tick) so
- * picoruby-midi's clock and note scheduler run on time */
+ * the interrupt hooks run on time */
 void usb_host_tick(void);
 
 /* Keep the host stack interrupt out, around code in task context that
- * touches what it runs (TinyUSB, host and device, and the MIDI layer).
+ * touches what it runs (TinyUSB and the interrupt hooks).
  * Nests; does nothing inside the handler. */
 void usb_host_lock(void);
 void usb_host_unlock(void);
 
+/* Run `fn` in the host stack's interrupt handler, after tuh_task(), every
+ * millisecond and on every host stack event; hooks run in the order they
+ * were added. It must neither allocate nor print. False when full (4). */
+typedef void (*usb_host_hook_t)(void);
+bool usb_host_add_irq_hook(usb_host_hook_t fn);
+
+/* Run `fn` from usb_host_task(), in task context, in the order added.
+ * False when full (4). */
+bool usb_host_add_task_hook(usb_host_hook_t fn);
+
 /* Task-context half of the host stack: tuh_task() itself runs in an
  * interrupt handler (see ports/rp2350/usb_host.c); this prints what the
- * handler left, reports MIDI device connects and runs picoruby-midi's
- * MIDI_task() */
+ * handler left and runs the task hooks */
 void usb_host_task(void);
 
 /* Keyboard state */

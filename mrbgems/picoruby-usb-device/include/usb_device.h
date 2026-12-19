@@ -13,13 +13,18 @@ extern "C" {
 void usb_device_init(void);
 
 /* Task-context half of the device stack: have the interrupt handler run
- * tud_task() now, and report the MIDI interface's host connecting or
- * going away (picoruby-usb_midi_device) */
+ * tud_task() now, then run the task hooks */
 void usb_device_task(void);
 
+/* Run `fn` from usb_device_task(), in task context, in the order added
+ * (e.g. a USB-MIDI class reporting its host coming and going). False when
+ * full (4). */
+typedef void (*usb_device_hook_t)(void);
+bool usb_device_add_task_hook(usb_device_hook_t fn);
+
 /* The device stack itself (tud_task, then the CDC receive FIFO into the
- * receive ring). Called from the USB host stack's interrupt handler, every
- * millisecond and on USB host events; not from task context. */
+ * receive ring). For the USB host stack's interrupt handler: the firmware
+ * adds it with usb_host_add_irq_hook(). Not for task context. */
 void usb_device_irq_task(void);
 
 /* True once the host has enumerated the device */

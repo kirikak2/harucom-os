@@ -42,7 +42,8 @@ static bool tx_stalled = false;
 
 /*
  * tud_task() runs in the USB host stack's interrupt handler
- * (usb_device_irq_task, every millisecond and on USB events), so the
+ * (usb_device_irq_task, which the firmware adds there with
+ * usb_host_add_irq_hook; every millisecond and on USB events), so the
  * device is served whatever the VM is doing: MIDI forwarded to the
  * computer leaves at once, clock included. Task context reaches TinyUSB
  * and the receive ring only under usb_host_lock(), which masks that
@@ -93,17 +94,25 @@ usb_device_init(void)
   usb_host_unlock();
 }
 
-/* picoruby-usb_midi_device: reports the host configuring the MIDI
- * interface, or going away, to the MIDI transport registry. Weak so the
- * firmware links without the gem. */
-extern void USB_MIDI_DEVICE_service(void) __attribute__((weak));
+/* What else runs in task context (usb_device_add_task_hook) */
+#define USB_DEVICE_MAX_HOOKS 4
+static usb_device_hook_t task_hooks[USB_DEVICE_MAX_HOOKS];
+static uint32_t task_hook_count;
+
+bool
+usb_device_add_task_hook(usb_device_hook_t fn)
+{
+  if (fn == NULL || task_hook_count >= USB_DEVICE_MAX_HOOKS) return false;
+  task_hooks[task_hook_count++] = fn;
+  return true;
+}
 
 void
 usb_device_task(void)
 {
   if (!initialized) return;
   pump();
-  if (USB_MIDI_DEVICE_service) USB_MIDI_DEVICE_service();
+  for (uint32_t i = 0; i < task_hook_count; i++) task_hooks[i]();
 }
 
 bool
