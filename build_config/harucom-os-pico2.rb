@@ -117,4 +117,8 @@ MRuby::CrossBuild.new("harucom-os-pico2") do |conf|
   # The board as a USB-MIDI device on the native USB connector, next to
   # the CDC serial console (picoruby-usb-device owns the descriptors)
   conf.gem File.expand_path('../../mrbgems/picoruby-usb_midi_device', __FILE__)
+  # MIDI over a UART (31250 baud), e.g. a SAM2695 synth (M5Stack Unit Synth)
+  # on the Grove port: GPIO20 is UART1 TX there
+  conf.gem File.expand_path('../../mrbgems/picoruby-uart_midi', __FILE__)
+  conf.gem File.expand_path('../../mrbgems/picoruby-sam2695', __FILE__)
 end

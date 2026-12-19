@@ -208,6 +208,7 @@ add_executable(harucom_os
     mrbgems/picoruby-midi/ports/rp2350/midi.c
     mrbgems/picoruby-usb_midi_host/ports/rp2350/usb_midi_host.c
     mrbgems/picoruby-usb_midi_device/ports/rp2040/usb_midi_device.c
+    mrbgems/picoruby-uart_midi/ports/rp2350/uart_midi.c
 )
 
 add_dependencies(harucom_os build_picoruby ruby_scripts_gen)
@@ -282,6 +283,8 @@ target_include_directories(harucom_os PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-usb_midi_host/ports/rp2350
     ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-usb_midi_device/include
     ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-usb_midi_device/ports/rp2040
+    ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-uart_midi/include
+    ${CMAKE_CURRENT_LIST_DIR}/mrbgems/picoruby-uart_midi/ports/rp2350
     ${PICORUBY_ROOT}/build/${PICORUBY_BUILD_CONFIG}/mrbgems/picoruby-dvi/include
 )
 

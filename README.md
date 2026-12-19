@@ -54,6 +54,7 @@ Design documents and implementation notes are in the [doc/](doc/) directory:
 - [USB-MIDI host](doc/usb-midi-host.md)
 - [Keyboard input](doc/keyboard-input.md)
 - [Filesystem](doc/filesystem.md)
+- [SAM2695 and UART MIDI](doc/sam2695.md)
 - [SSD1306 OLED](doc/ssd1306.md)
 - [Browser build](doc/wasm.md)
 

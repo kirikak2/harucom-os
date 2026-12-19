@@ -20,6 +20,7 @@
 #include "midi_rp2350.h"
 #include "usb_midi_host_rp2350.h"
 #include "usb_midi_device_rp2040.h"
+#include "uart_midi_rp2350.h"
 #include "midi_glue.h"
 
 void
@@ -42,3 +43,7 @@ void USB_MIDI_HOST_port_unlock(void) { usb_host_unlock(); }
 void MIDI_port_lock(void)   { usb_host_lock(); }
 void MIDI_port_unlock(void) { usb_host_unlock(); }
 
+/* picoruby-uart_midi (uart_midi_rp2350.h): a message from Ruby must not be
+ * split by one MIDI_tick() sends to the same UART */
+void UART_MIDI_port_lock(void)   { usb_host_lock(); }
+void UART_MIDI_port_unlock(void) { usb_host_unlock(); }

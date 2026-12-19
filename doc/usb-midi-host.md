@@ -152,8 +152,8 @@ picoruby-usb-host knows nothing of the last two:
 `USB_MIDI_HOST_service()`, `MIDI_task()` and `USB_MIDI_DEVICE_service()`
 to the task side (`usb_host_add_task_hook()`,
 `usb_device_add_task_hook()`). It also defines the gems' port locks,
-`USB_MIDI_HOST_port_lock()` and
-`MIDI_port_lock()`, as `usb_host_lock()`: none of the gems
+`USB_MIDI_HOST_port_lock()`, `MIDI_port_lock()` and
+`UART_MIDI_port_lock()`, as `usb_host_lock()`: none of the gems
 knows that they all run in the same handler.
 
 So a device's clock forwarded to the computer keeps its spacing to within

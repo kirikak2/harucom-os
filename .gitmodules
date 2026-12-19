@@ -31,3 +31,9 @@
 [submodule "mrbgems/picoruby-usb_midi_device"]
 	path = mrbgems/picoruby-usb_midi_device
 	url = https://github.com/kirikak2/picoruby-usb_midi_device.git
+[submodule "mrbgems/picoruby-uart_midi"]
+	path = mrbgems/picoruby-uart_midi
+	url = https://github.com/kirikak2/picoruby-uart_midi.git
+[submodule "mrbgems/picoruby-sam2695"]
+	path = mrbgems/picoruby-sam2695
+	url = https://github.com/kirikak2/picoruby-sam2695.git
